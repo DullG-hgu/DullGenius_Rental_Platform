@@ -82,3 +82,7 @@ update_*.sql
 # Python cache
 __pycache__/
 *.pyc
+
+# impeccable 도구 파일 (로컬 설치본, 25MB)
+.claude/agents/
+.claude/skills/
