@@ -120,28 +120,6 @@ export const resetUserPassword = async (userId) => {
     return data;
 };
 
-// [User] 비밀번호 재설정 - 속도 제한 확인
-export const checkRateLimitOTP = async (studentId) => {
-    try {
-        const response = await fetch('/.netlify/functions/rate-limit-otp', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ studentId })
-        });
-
-        if (!response.ok) {
-            const error = await response.json();
-            throw new Error(error.message || `Rate limit exceeded (${response.status})`);
-        }
-
-        return await response.json();
-    } catch (error) {
-        console.warn('Rate limit check warning:', error.message);
-        // 속도 제한 체크 실패 시에도 진행 (네트워크 오류 대비)
-        return { success: true, message: 'Rate limit check skipped' };
-    }
-};
-
 // [Legacy] 이전 비밀번호 재설정 함수 (호환성)
 export const resetOwnPassword = async (studentId, name, phone, newPassword) => {
     const { data, error } = await supabase.rpc('reset_own_password', {
