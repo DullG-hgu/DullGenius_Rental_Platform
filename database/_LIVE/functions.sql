@@ -1,12 +1,12 @@
 -- ================================================================
 -- FUNCTIONS — public schema 현재 배포 상태
 -- 프로젝트: hptvqangstiaatdtusrg
--- 생성 시각: 2026. 11. 15. AM 11:12:52
+-- 생성 시각: 2026. 11. 29. PM 11:07:46
 -- 생성 스크립트: scripts/pull_schema.js
 -- (자동 생성 파일 — 직접 수정하지 마세요)
 -- ================================================================
 
--- 총 160개 함수
+-- 총 164개 함수
 
 -- ----------------------------------------------------------------
 -- 함수: _active_rentals_json
@@ -538,6 +538,21 @@ $function$
 -- ----------------------------------------------------------------
 -- 함수: _fun_wc_pool_for
 -- ----------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public._fun_wc_pool_for(p_filter jsonb, p_players integer, p_weights text[])
+ RETURNS SETOF integer
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  SELECT p.id
+  FROM public._fun_wc_pool_for(p_filter, p_players) AS p(id)
+  JOIN public.games g ON g.id = p.id
+  WHERE p_weights IS NULL OR public._fun_wc_weight_key(g.difficulty) = ANY (p_weights)
+$function$
+
+-- ----------------------------------------------------------------
+-- 함수: _fun_wc_pool_for
+-- ----------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public._fun_wc_pool_for(p_filter jsonb, p_players integer)
  RETURNS SETOF integer
  LANGUAGE sql
@@ -550,21 +565,6 @@ AS $function$
   WHERE p_players IS NULL
      OR (g.min_players IS NOT NULL AND g.max_players IS NOT NULL
          AND g.min_players <= p_players AND g.max_players >= p_players)
-$function$
-
--- ----------------------------------------------------------------
--- 함수: _fun_wc_pool_for
--- ----------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public._fun_wc_pool_for(p_filter jsonb, p_players integer, p_weights text[])
- RETURNS SETOF integer
- LANGUAGE sql
- STABLE
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-  SELECT p.id
-  FROM public._fun_wc_pool_for(p_filter, p_players) AS p(id)
-  JOIN public.games g ON g.id = p.id
-  WHERE p_weights IS NULL OR public._fun_wc_weight_key(g.difficulty) = ANY (p_weights)
 $function$
 
 -- ----------------------------------------------------------------
@@ -866,7 +866,8 @@ BEGIN
     END IF;
 
     UPDATE public.games
-    SET quantity = COALESCE(quantity, 0) + 1
+    SET quantity = COALESCE(quantity, 0) + 1,
+        retired_at = NULL  -- 떠난 게임에 재고를 넣으면 되살아난다 (2026-11-29)
     WHERE id = p_game_id
     RETURNING quantity INTO v_new_quantity;
 
@@ -1234,6 +1235,141 @@ END;
 $function$
 
 -- ----------------------------------------------------------------
+-- 함수: admin_owner_reclaim
+-- ----------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.admin_owner_reclaim(p_game_id integer, p_rental_id uuid DEFAULT NULL::uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+    v_name      TEXT;
+    v_quantity  INTEGER;
+    v_owner     TEXT;
+    v_retired   TIMESTAMPTZ;
+    v_target    UUID;
+    v_prev_user UUID;
+    v_prev_name TEXT;
+    v_affected  INTEGER;
+BEGIN
+    IF NOT public.is_admin() THEN
+        RETURN jsonb_build_object('success', false, 'message', '관리자 권한이 필요합니다.');
+    END IF;
+
+    SELECT name, quantity, nullif(btrim(owner), ''), retired_at
+    INTO v_name, v_quantity, v_owner, v_retired
+    FROM public.games WHERE id = p_game_id FOR UPDATE;
+
+    IF v_name IS NULL THEN
+        RETURN jsonb_build_object('success', false, 'message', '존재하지 않는 게임입니다.');
+    END IF;
+    IF v_owner IS NULL THEN
+        RETURN jsonb_build_object('success', false, 'message', '소유자가 등록된 게임만 소유자 보관으로 돌릴 수 있습니다.');
+    END IF;
+    IF v_retired IS NOT NULL THEN
+        RETURN jsonb_build_object('success', false, 'message', '이미 떠난 게임입니다.');
+    END IF;
+
+    IF p_rental_id IS NOT NULL THEN
+        SELECT rental_id, user_id, renter_name INTO v_target, v_prev_user, v_prev_name
+        FROM public.rentals
+        WHERE rental_id = p_rental_id AND game_id = p_game_id
+          AND type = 'RENT' AND returned_at IS NULL;
+
+        IF v_target IS NULL THEN
+            RETURN jsonb_build_object('success', false, 'message', '바꿀 대여 기록을 찾을 수 없습니다. (이미 반납되었을 수 있습니다)');
+        END IF;
+
+        UPDATE public.rentals
+        SET type = 'OWNER',
+            due_date = COALESCE(borrowed_at, now()),
+            user_id = NULL,
+            renter_name = v_owner
+        WHERE rental_id = v_target AND type = 'RENT' AND returned_at IS NULL;
+        GET DIAGNOSTICS v_affected = ROW_COUNT;
+        IF v_affected = 0 THEN
+            RETURN jsonb_build_object('success', false, 'message', '이미 처리된 대여 건입니다.');
+        END IF;
+    ELSE
+        IF COALESCE(v_quantity, 0) - public.count_active_occupancy(p_game_id) <= 0 THEN
+            RETURN jsonb_build_object('success', false, 'message', '남은 재고가 없습니다. 대여 중인 건을 골라 소유자 보관으로 바꿔 주세요.');
+        END IF;
+
+        INSERT INTO public.rentals (game_id, user_id, game_name, renter_name, type, borrowed_at, due_date, source)
+        VALUES (p_game_id, NULL, v_name, v_owner, 'OWNER', now(), now(), 'admin')
+        RETURNING rental_id INTO v_target;
+    END IF;
+
+    PERFORM public.recalc_game_availability(p_game_id);
+
+    INSERT INTO public.logs (game_id, user_id, action_type, details)
+    VALUES (p_game_id, NULL, 'OWNER_RECLAIM',
+            jsonb_build_object('rental_id', v_target, 'owner', v_owner, 'by', auth.uid(),
+                               'from_rental', p_rental_id IS NOT NULL,
+                               'prev_user_id', v_prev_user, 'prev_renter', v_prev_name));
+
+    RETURN jsonb_build_object('success', true, 'rental_id', v_target, 'message', '소유자 보관으로 돌렸습니다.');
+END;
+$function$
+
+-- ----------------------------------------------------------------
+-- 함수: admin_owner_return
+-- ----------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.admin_owner_return(p_game_id integer, p_rental_id uuid DEFAULT NULL::uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+    v_target   UUID;
+    v_owner    TEXT;
+    v_count    INTEGER;
+    v_affected INTEGER;
+BEGIN
+    IF NOT public.is_admin() THEN
+        RETURN jsonb_build_object('success', false, 'message', '관리자 권한이 필요합니다.');
+    END IF;
+
+    PERFORM 1 FROM public.games WHERE id = p_game_id FOR UPDATE;
+
+    IF p_rental_id IS NULL THEN
+        SELECT COUNT(*) INTO v_count FROM public.rentals
+        WHERE game_id = p_game_id AND type = 'OWNER' AND returned_at IS NULL;
+        IF v_count > 1 THEN
+            RETURN jsonb_build_object('success', false, 'message', '소유자 보관 건이 여러 개입니다. 돌아온 건을 골라 주세요.');
+        END IF;
+    END IF;
+
+    SELECT rental_id, renter_name INTO v_target, v_owner
+    FROM public.rentals
+    WHERE game_id = p_game_id AND type = 'OWNER' AND returned_at IS NULL
+      AND (p_rental_id IS NULL OR rental_id = p_rental_id)
+    LIMIT 1;
+
+    IF v_target IS NULL THEN
+        RETURN jsonb_build_object('success', false, 'message', '소유자 보관 중인 기록을 찾을 수 없습니다.');
+    END IF;
+
+    UPDATE public.rentals SET returned_at = now()
+    WHERE rental_id = v_target AND type = 'OWNER' AND returned_at IS NULL;
+    GET DIAGNOSTICS v_affected = ROW_COUNT;
+    IF v_affected = 0 THEN
+        RETURN jsonb_build_object('success', false, 'message', '이미 처리된 건입니다.');
+    END IF;
+
+    PERFORM public.recalc_game_availability(p_game_id);
+
+    INSERT INTO public.logs (game_id, user_id, action_type, details)
+    VALUES (p_game_id, NULL, 'OWNER_RETURN',
+            jsonb_build_object('rental_id', v_target, 'owner', v_owner, 'by', auth.uid()));
+
+    RETURN jsonb_build_object('success', true, 'message', '돌아옴 처리했습니다. 다시 빌릴 수 있습니다.');
+END;
+$function$
+
+-- ----------------------------------------------------------------
 -- 함수: admin_rent_game
 -- ----------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.admin_rent_game(p_game_id integer, p_renter_name text, p_user_id uuid DEFAULT NULL::uuid, p_rental_id uuid DEFAULT NULL::uuid)
@@ -1342,6 +1478,132 @@ BEGIN
                                'from_expired_dibs', v_expired AND v_affected > 0));
 
     RETURN jsonb_build_object('success', true, 'message', '대여 완료');
+END;
+$function$
+
+-- ----------------------------------------------------------------
+-- 함수: admin_restore_game
+-- ----------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.admin_restore_game(p_game_id integer, p_owner text DEFAULT NULL::text, p_quantity integer DEFAULT 1)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+    v_name      TEXT;
+    v_old_owner TEXT;
+    v_retired   TIMESTAMPTZ;
+    v_owner     TEXT := nullif(btrim(p_owner), '');
+BEGIN
+    IF NOT public.is_admin() THEN
+        RETURN jsonb_build_object('success', false, 'message', '관리자 권한이 필요합니다.');
+    END IF;
+    IF p_quantity IS NULL OR p_quantity < 1 OR p_quantity > 20 THEN
+        RETURN jsonb_build_object('success', false, 'message', '수량은 1~20개로 적어 주세요.');
+    END IF;
+
+    SELECT name, owner, retired_at INTO v_name, v_old_owner, v_retired
+    FROM public.games WHERE id = p_game_id FOR UPDATE;
+
+    IF v_name IS NULL THEN
+        RETURN jsonb_build_object('success', false, 'message', '존재하지 않는 게임입니다.');
+    END IF;
+    IF v_retired IS NULL THEN
+        RETURN jsonb_build_object('success', false, 'message', '떠난 게임이 아닙니다. 재고 추가를 써 주세요.');
+    END IF;
+
+    UPDATE public.games
+    SET retired_at = NULL, quantity = p_quantity, owner = v_owner
+    WHERE id = p_game_id;
+
+    PERFORM public.recalc_game_availability(p_game_id);
+
+    INSERT INTO public.logs (game_id, user_id, action_type, details)
+    VALUES (p_game_id, NULL, 'GAME_RESTORE',
+            jsonb_build_object('by', auth.uid(), 'owner_before', v_old_owner, 'owner_after', v_owner,
+                               'quantity', p_quantity, 'retired_at', v_retired));
+
+    RETURN jsonb_build_object('success', true, 'message', '「' || v_name || '」을(를) 되살렸습니다. (재고 ' || p_quantity || '개)');
+END;
+$function$
+
+-- ----------------------------------------------------------------
+-- 함수: admin_retire_game
+-- ----------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.admin_retire_game(p_game_id integer, p_rental_id uuid DEFAULT NULL::uuid, p_note text DEFAULT NULL::text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+    v_name      TEXT;
+    v_quantity  INTEGER;
+    v_owner     TEXT;
+    v_retired   TIMESTAMPTZ;
+    v_target    UUID;
+    v_occupied  INTEGER;
+    v_new_qty   INTEGER;
+BEGIN
+    IF NOT public.is_admin() THEN
+        RETURN jsonb_build_object('success', false, 'message', '관리자 권한이 필요합니다.');
+    END IF;
+
+    SELECT name, COALESCE(quantity, 0), nullif(btrim(owner), ''), retired_at
+    INTO v_name, v_quantity, v_owner, v_retired
+    FROM public.games WHERE id = p_game_id FOR UPDATE;
+
+    IF v_name IS NULL THEN
+        RETURN jsonb_build_object('success', false, 'message', '존재하지 않는 게임입니다.');
+    END IF;
+    IF v_retired IS NOT NULL OR v_quantity <= 0 THEN
+        RETURN jsonb_build_object('success', false, 'message', '이미 떠난 게임입니다.');
+    END IF;
+
+    v_occupied := public.count_active_occupancy(p_game_id);
+
+    IF p_rental_id IS NOT NULL THEN
+        SELECT rental_id INTO v_target FROM public.rentals
+        WHERE rental_id = p_rental_id AND game_id = p_game_id
+          AND type = 'OWNER' AND returned_at IS NULL;
+        IF v_target IS NULL THEN
+            RETURN jsonb_build_object('success', false, 'message', '소유자 보관 중인 기록을 찾을 수 없습니다.');
+        END IF;
+        v_occupied := v_occupied - 1;
+    ELSIF v_quantity - v_occupied <= 0 THEN
+        RETURN jsonb_build_object('success', false, 'message', '남은 재고가 없습니다. 소유자 보관 건에서 떠난 게임으로 바꿔 주세요.');
+    END IF;
+
+    v_new_qty := v_quantity - 1;
+    -- 남은 재고보다 점유가 많아지면(다른 대여·단체대여가 걸려 있음) 바꾸지 않는다
+    IF v_occupied > v_new_qty THEN
+        RETURN jsonb_build_object('success', false, 'message', '다른 대여·예약이 걸려 있어 지금은 뺄 수 없습니다. 반납 뒤 다시 해 주세요.');
+    END IF;
+
+    IF v_target IS NOT NULL THEN
+        UPDATE public.rentals SET returned_at = now()
+        WHERE rental_id = v_target AND type = 'OWNER' AND returned_at IS NULL;
+    END IF;
+
+    UPDATE public.games
+    SET quantity = v_new_qty,
+        retired_at = CASE WHEN v_new_qty = 0 THEN now() ELSE retired_at END
+    WHERE id = p_game_id;
+
+    PERFORM public.recalc_game_availability(p_game_id);
+
+    INSERT INTO public.logs (game_id, user_id, action_type, details)
+    VALUES (p_game_id, NULL, 'GAME_RETIRE',
+            jsonb_build_object('rental_id', v_target, 'owner', v_owner, 'by', auth.uid(),
+                               'note', nullif(btrim(p_note), ''),
+                               'remaining_quantity', v_new_qty, 'retired', v_new_qty = 0));
+
+    RETURN jsonb_build_object(
+        'success', true, 'remaining_quantity', v_new_qty, 'retired', v_new_qty = 0,
+        'message', CASE WHEN v_new_qty = 0 THEN '떠난 게임으로 옮겼습니다. 부원 목록에서 빠집니다.'
+                        ELSE '재고 1개를 뺐습니다. (남은 재고 ' || v_new_qty || '개)' END
+    );
 END;
 $function$
 
@@ -1777,11 +2039,13 @@ BEGIN
               type = 'RENT'
               OR (type = 'DIBS' AND due_date > now())
               OR type = 'HOLD'
+              -- 소유자 보관(OWNER)도 언제 돌아올지 모르므로 끝을 무기한으로 본다 (2026-11-29)
+              OR type = 'OWNER'
           )
           -- 반납 처리 전 HOLD 는 기한이 지나도 언제 돌아올지 모르므로 끝을 무기한으로 본다
           -- (GREATEST(due_date, now()) 로는 다음 주 신청과 겹치지 않아 없는 게임에 HOLD 가 잡힌다)
           AND tstzrange(borrowed_at,
-                        CASE WHEN type = 'HOLD' AND due_date <= now() THEN 'infinity'::timestamptz ELSE due_date END,
+                        CASE WHEN type IN ('HOLD', 'OWNER') AND due_date <= now() THEN 'infinity'::timestamptz ELSE due_date END,
                         '[)')
               && tstzrange(v_borrowed_at, v_due_date, '[)')
           AND NOT (rental_id = ANY(COALESCE(v_req.hold_rental_ids, '{}')))
@@ -1881,6 +2145,8 @@ AS $function$
         -- HOLD: 수령 8일 전(borrowed_at = 수령 24시간 전, 선행 7일)부터 반납 처리 전까지. 기한이 지나도 점유
         OR (r.type = 'HOLD'
             AND r.borrowed_at <= now() + interval '7 days')
+        -- OWNER: 소유자 보관 — 관리자가 「돌아옴」 처리할 때까지 점유 (2026-11-29)
+        OR r.type = 'OWNER'
     );
 $function$
 
@@ -4523,7 +4789,8 @@ BEGIN
     FROM public.rentals r
     LEFT JOIN public.profiles p ON p.id = r.user_id
     LEFT JOIN public.games g ON g.id = r.game_id
-    WHERE r.borrowed_at >= p_start_date AND r.borrowed_at < p_end_date + 1
+    -- 소유자 보관(OWNER)은 대여가 아니다 — 회수·복귀는 logs(OWNER_RECLAIM/OWNER_RETURN) 쪽으로 나온다
+    WHERE r.type <> 'OWNER' AND r.borrowed_at >= p_start_date AND r.borrowed_at < p_end_date + 1
       AND (p_game_id IS NULL OR r.game_id = p_game_id) AND (p_user_id IS NULL OR r.user_id = p_user_id)
       AND NOT EXISTS (SELECT 1 FROM public.user_roles ur WHERE ur.user_id = r.user_id AND ur.role_key = 'tester')
     UNION ALL
@@ -4538,7 +4805,7 @@ BEGIN
     FROM public.rentals r
     LEFT JOIN public.profiles p ON p.id = r.user_id
     LEFT JOIN public.games g ON g.id = r.game_id
-    WHERE r.returned_at >= p_start_date AND r.returned_at < p_end_date + 1
+    WHERE r.type <> 'OWNER' AND r.returned_at >= p_start_date AND r.returned_at < p_end_date + 1
       AND (p_game_id IS NULL OR r.game_id = p_game_id) AND (p_user_id IS NULL OR r.user_id = p_user_id)
       AND NOT EXISTS (SELECT 1 FROM public.user_roles ur WHERE ur.user_id = r.user_id AND ur.role_key = 'tester')
     UNION ALL
@@ -4964,6 +5231,8 @@ BEGIN
     SELECT to_jsonb(g.*)
         || jsonb_build_object('rentals', public._active_rentals_json(g.id, v_uid, v_admin))
     FROM public.games g
+    -- 떠난 게임(retired_at)은 관리자에게만 (2026-11-29). 부원·키오스크 상세는 get_game_with_rentals 로 열린다
+    WHERE v_admin OR g.retired_at IS NULL
     ORDER BY g.name;
 END;
 $function$
@@ -5327,6 +5596,7 @@ BEGIN
     AND (
       r.type = 'RENT'
       OR (r.type = 'DIBS' AND r.due_date > now())
+      OR r.type = 'OWNER'
     )
   WHERE g.id = p_game_id
   GROUP BY g.quantity, g.is_rentable;
@@ -5408,22 +5678,36 @@ BEGIN
     v_reason := v_proof->>'reason';
     v_hash   := nullif(v_proof->>'file_hash', '');
     IF v_status IN ('approved', 'pending_review', 'rejected') THEN
-      IF v_status = 'approved' AND v_hash IS NOT NULL
-         AND EXISTS (SELECT 1 FROM public.dues_proofs WHERE file_hash = v_hash AND status IN ('approved', 'revoked')) THEN
-        v_status := 'rejected'; v_reason := 'duplicate';
-      END IF;
-      SELECT id INTO v_uid FROM public.profiles
-       WHERE regexp_replace(student_id, '\D', '', 'g') = v_sid LIMIT 1;
-      INSERT INTO public.dues_proofs (user_id, student_id, semester, source, status, reason, amount, account_tail, image_path, file_hash)
-      VALUES (v_uid, v_sid, v_sem, 'form', v_status, v_reason,
-              nullif(v_proof->>'amount', '')::int, nullif(v_proof->>'account_tail', ''),
-              nullif(v_proof->>'file_ref', ''), v_hash);
-      IF v_status = 'approved' AND v_uid IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM public.dues_proofs WHERE user_id = v_uid AND semester = v_sem AND status = 'revoked') THEN
-        UPDATE public.profiles SET is_paid = true, last_paid_semester = v_sem WHERE id = v_uid;
-        INSERT INTO public.logs (user_id, action_type, details)
-        VALUES (v_uid, 'DUES_PROOF', jsonb_build_object('status', 'approved', 'reason', v_reason, 'semester', v_sem, 'source', 'form'));
-        v_paid := true;
+      IF EXISTS (
+        SELECT 1 FROM public.dues_proofs d
+         WHERE d.student_id = v_sid AND d.semester = v_sem
+           AND (d.status IN ('approved', 'pending_review', 'revoked')
+                OR (nullif(v_proof->>'file_ref', '') IS NOT NULL AND d.image_path = v_proof->>'file_ref'))
+      ) OR EXISTS (
+        SELECT 1 FROM public.profiles pr
+         WHERE regexp_replace(pr.student_id, '\D', '', 'g') = v_sid
+           AND pr.is_paid IS TRUE AND pr.last_paid_semester = v_sem
+      ) THEN
+        -- 이미 판정된 건 — 다시 넣으면 「중복」 반려 기록만 쌓인다
+        v_status := 'already_judged';
+      ELSE
+        IF v_status = 'approved' AND v_hash IS NOT NULL
+           AND EXISTS (SELECT 1 FROM public.dues_proofs WHERE file_hash = v_hash AND status IN ('approved', 'revoked')) THEN
+          v_status := 'rejected'; v_reason := 'duplicate';
+        END IF;
+        SELECT id INTO v_uid FROM public.profiles
+         WHERE regexp_replace(student_id, '\D', '', 'g') = v_sid LIMIT 1;
+        INSERT INTO public.dues_proofs (user_id, student_id, semester, source, status, reason, amount, account_tail, image_path, file_hash)
+        VALUES (v_uid, v_sid, v_sem, 'form', v_status, v_reason,
+                nullif(v_proof->>'amount', '')::int, nullif(v_proof->>'account_tail', ''),
+                nullif(v_proof->>'file_ref', ''), v_hash);
+        IF v_status = 'approved' AND v_uid IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM public.dues_proofs WHERE user_id = v_uid AND semester = v_sem AND status = 'revoked') THEN
+          UPDATE public.profiles SET is_paid = true, last_paid_semester = v_sem WHERE id = v_uid;
+          INSERT INTO public.logs (user_id, action_type, details)
+          VALUES (v_uid, 'DUES_PROOF', jsonb_build_object('status', 'approved', 'reason', v_reason, 'semester', v_sem, 'source', 'form'));
+          v_paid := true;
+        END IF;
       END IF;
     END IF;
   END IF;
@@ -5633,10 +5917,12 @@ BEGIN
                   type = 'RENT'
                   OR (type = 'DIBS' AND due_date > now())
                   OR type = 'HOLD'
+                  -- 소유자 보관(OWNER)도 언제 돌아올지 모르므로 끝을 무기한으로 본다 (2026-11-29)
+                  OR type = 'OWNER'
               )
               -- 반납 처리 전 HOLD 는 기한이 지나도 끝을 무기한으로 본다 (confirm_rental_request 와 같은 식)
               AND tstzrange(borrowed_at,
-                            CASE WHEN type = 'HOLD' AND due_date <= now() THEN 'infinity'::timestamptz ELSE due_date END,
+                            CASE WHEN type IN ('HOLD', 'OWNER') AND due_date <= now() THEN 'infinity'::timestamptz ELSE due_date END,
                             '[)')
                   && tstzrange(v_borrowed_at, v_due_date, '[)');
 
@@ -6175,6 +6461,8 @@ BEGIN
                   -- HOLD: count_active_occupancy 와 같은 식 (기한이 지나도 반납 처리 전까지 점유)
                   OR (r.type = 'HOLD'
                       AND r.borrowed_at <= now() + interval '7 days')
+                  -- OWNER: 소유자 보관 (count_active_occupancy 와 같은 식)
+                  OR r.type = 'OWNER'
               )
         ) o ON true
     )

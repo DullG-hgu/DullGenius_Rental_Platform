@@ -96,7 +96,8 @@ export default function StatsTab() {
             .select('rental_id', { count: 'exact' })
             .eq('type', 'RENT')
             .is('returned_at', null),
-          supabase.from('games').select('id', { count: 'exact' }),
+          // 떠난 게임(retired_at)은 보유 게임 수에서 뺀다 (행은 남아 있다)
+          supabase.from('games').select('id', { count: 'exact' }).is('retired_at', null),
         ]);
         if (rentedRes.error) console.error('rentals count error:', rentedRes.error);
         else setCurrentlyRented(rentedRes.count ?? 0);

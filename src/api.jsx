@@ -878,7 +878,7 @@ export const checkGameExists = async (bggId) => {
 
   const { data, error } = await supabase
     .from('games')
-    .select('id, name, quantity, bgg_id')
+    .select('id, name, quantity, bgg_id, owner, retired_at')
     .eq('bgg_id', normalizedId);
 
   if (error) throw error;
@@ -1080,6 +1080,30 @@ export const markGameLost = async (gameId, rentalId) => {
   if (!data.success) throw new Error(data.message);
   return data;
 };
+
+// ===== 소유자 보관(OWNER)·떠난 게임(retired_at) — 2026-11-29, 관리자 전용 =====
+const callAdminRpc = async (fn, params) => {
+  const { data, error } = await supabase.rpc(fn, params);
+  if (error) throw error;
+  if (!data?.success) throw new Error(data?.message || '처리하지 못했습니다.');
+  return data;
+};
+
+/** 소유자 회수: rentalId(열린 대여)를 소유자 보관으로 바꾸거나, 없으면 남은 재고 1개를 소유자 보관으로 잡는다 */
+export const adminOwnerReclaim = (gameId, rentalId) =>
+  callAdminRpc('admin_owner_reclaim', { p_game_id: gameId, p_rental_id: rentalId || null });
+
+/** 소유자 보관 → 돌아옴 */
+export const adminOwnerReturn = (gameId, rentalId) =>
+  callAdminRpc('admin_owner_return', { p_game_id: gameId, p_rental_id: rentalId || null });
+
+/** 떠난 게임: 재고 1개를 영영 뺀다 (소유자 보관 건을 닫으며, 또는 남은 재고에서). 마지막 1개면 목록에서 빠진다 */
+export const adminRetireGame = (gameId, rentalId, note) =>
+  callAdminRpc('admin_retire_game', { p_game_id: gameId, p_rental_id: rentalId || null, p_note: note || null });
+
+/** 떠난 게임 되살리기 — 옛 행을 다시 연다. owner 가 비면 동아리 소유 */
+export const adminRestoreGame = (gameId, owner, quantity = 1) =>
+  callAdminRpc('admin_restore_game', { p_game_id: gameId, p_owner: owner || null, p_quantity: quantity });
 
 /**
  * 관리자 찜 취소 (RPC 연동)
@@ -1435,6 +1459,8 @@ export const fetchMyRentals = async () => {
     status: r.returned_at ? "반납완료" : (r.type === "DIBS" ? "찜(예약)" : "대여중")
   })).filter(r => {
     if (r.returnedAt) return false;
+    // 소유자 보관(OWNER)은 회원 대여가 아니다 (user_id 를 비워 두지만 혹시 남아도 숨김)
+    if (r.type === 'OWNER') return false;
     // 찜(DIBS) 만료분은 숨김
     if (r.type === 'DIBS' && r.dueDate && new Date() > new Date(r.dueDate)) return false;
     return true;

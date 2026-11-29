@@ -14,7 +14,7 @@ const RECONNECT_JITTER_MS = 10 * 1000;
 // (찜→수령처럼 재고 수가 그대로인 전환은 남의 화면에 최대 5분·앱 전환 때까지 늦게 반영된다. 키오스크 구독은 거르지 않음)
 const WATCHED_FIELDS = ['available_count', 'quantity', 'is_rentable', 'name', 'image', 'category', 'base_game_id',
     'difficulty', 'min_players', 'max_players', 'playingtime', 'genres', 'tags', 'video_url', 'manual_url',
-    'recommendation_text', 'owner'];
+    'recommendation_text', 'owner', 'retired_at'];
 
 // Realtime UPDATE 이벤트가 지금 들고 있는 목록과 다른 내용인지
 export const isRelevantGameChange = (payload, games) => {
@@ -69,8 +69,8 @@ export const GameProvider = ({ children }) => {
             return;
         }
         if (requestId.current !== fullRequest || scopeRef.current !== scope) return;
-        // 이름이 바뀌면 이름순 자리가 달라진다 — 끼워 넣지 말고 목록을 다시 받는다
-        if (patched.some(p => { const g = gamesRef.current.find(x => String(x.id) === String(p.id)); return g && g.name !== p.name; })) {
+        // 이름이 바뀌면 이름순 자리가 달라진다 — 끼워 넣지 말고 목록을 다시 받는다. 떠난 게임(retired_at)은 목록에서 빠져야 해서 마찬가지
+        if (patched.some(p => { const g = gamesRef.current.find(x => String(x.id) === String(p.id)); return p.retired_at || (g && g.name !== p.name); })) {
             refreshGamesRef.current({ gamesOnly: true });
             return;
         }
@@ -103,7 +103,8 @@ export const GameProvider = ({ children }) => {
         if (request !== requestId.current || scopeRef.current !== scope) return;
         setData(previous => {
             const games = gamesResult.status === 'fulfilled'
-                ? gamesResult.value.filter(game => game.name?.trim()) : previous.games;
+                // 떠난 게임은 부원 화면 목록에서 뺀다 (관리자 계정이면 서버가 함께 주므로 여기서 거른다. 상세는 단건 조회로 열린다)
+                ? gamesResult.value.filter(game => game.name?.trim() && !game.retired_at) : previous.games;
             const findGame = (id) => games.find(game => String(game.id) === String(id));
             if (partial) {
                 return {

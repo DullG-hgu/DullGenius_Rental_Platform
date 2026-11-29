@@ -1,8 +1,12 @@
 // src/admin/AddGameTab.js
-import { useState } from 'react';
-import { addGame, checkGameExists, addGameCopy } from '../api';
+import { useRef, useState } from 'react';
+import { addGame, checkGameExists, addGameCopy, adminRestoreGame } from '../api';
 import GameFormModal from './GameFormModal';
 import ConfirmModal from '../components/ConfirmModal'; // [NEW]
+import PromptModal from '../components/PromptModal';
+
+// 떠난 게임 이름 비교 — 공백·대소문자 무시
+const sameName = (a, b) => String(a ?? '').replace(/\s+/g, '').toLowerCase() === String(b ?? '').replace(/\s+/g, '').toLowerCase();
 import { useToast } from '../contexts/ToastContext';
 
 function AddGameTab({ onGameAdded, games, gamesLoading }) {
@@ -30,16 +34,61 @@ function AddGameTab({ onGameAdded, games, gamesLoading }) {
     setConfirmModal((prev) => ({ ...prev, isOpen: false }));
   };
 
-  // 이름만으로 중복 판정하지 않고 BGG 정보를 선택할 수 있도록 모달을 연다.
-  const handleRegister = () => {
-    if (!keyword.trim()) return;
-    setSelectedGame({ name: keyword.trim(), category: "보드게임", image: "" });
+  // 떠난 게임 되살리기 (2026-11-29) — 같은 게임을 다시 들이면 새 행 대신 옛 행을 다시 연다 (리뷰·기록이 이어진다)
+  // restorePrompt.onDecline: 「새 게임으로 등록」(취소)을 골랐을 때. 없으면 그냥 닫는다
+  const [restorePrompt, setRestorePrompt] = useState({ isOpen: false, game: null, onDecline: null });
+  const restoreChosen = useRef(false);
+  const openRestorePrompt = (game, onDecline = null) => {
+    restoreChosen.current = false;
+    setRestorePrompt({ isOpen: true, game, onDecline });
+  };
+  const closeRestorePrompt = () => {
+    const { onDecline } = restorePrompt;
+    setRestorePrompt({ isOpen: false, game: null, onDecline: null });
+    if (!restoreChosen.current && onDecline) onDecline();
+  };
+  const confirmRestore = async (owner) => {
+    restoreChosen.current = true;
+    const game = restorePrompt.game;
+    if (!game) return;
+    try {
+      const res = await adminRestoreGame(game.id, owner?.trim(), 1);
+      showToast(res.message || "되살렸습니다.", { type: "success" });
+      setIsModalOpen(false);
+      setKeyword("");
+      if (onGameAdded) onGameAdded();
+    } catch (e) {
+      console.error("되살리기 실패:", e);
+      showToast("되살리기 실패: " + (e.message || e), { type: "error" });
+    }
+  };
+
+  const openNewGameForm = (name) => {
+    setSelectedGame({ name, category: "보드게임", image: "" });
     setIsModalOpen(true);
+  };
+
+  // 이름만으로 중복 판정하지 않고 BGG 정보를 선택할 수 있도록 모달을 연다.
+  // 단, 같은 이름의 떠난 게임이 있으면 되살리기를 먼저 묻는다
+  const handleRegister = () => {
+    const name = keyword.trim();
+    if (!name) return;
+    const retired = (games || []).find(g => g.retired_at && sameName(g.name, name));
+    if (retired) {
+      openRestorePrompt(retired, () => openNewGameForm(name));
+      return;
+    }
+    openNewGameForm(name);
   };
 
 
   // BGG 후보를 선택한 시점에만 재고 추가를 제안한다.
   const handleDuplicateGame = (exactMatch) => {
+        // 같은 BGG ID 가 떠난 게임이면 재고 추가 대신 되살리기
+        if (exactMatch.retired_at) {
+          openRestorePrompt(exactMatch);
+          return;
+        }
         const message = `같은 BGG ID(${exactMatch.bgg_id})의 '${exactMatch.name}' 게임이 이미 존재합니다.\n기존 게임에 재고를 1개 추가하시겠습니까?\n(현재 재고: ${exactMatch.quantity ?? '?'}개)`;
 
         showConfirmModal(
@@ -185,6 +234,20 @@ function AddGameTab({ onGameAdded, games, gamesLoading }) {
         title="📝 새 게임 추가"
         games={games} // 본판 연결 후보
         gamesLoading={gamesLoading}
+      />
+
+      <PromptModal
+        isOpen={restorePrompt.isOpen}
+        onClose={closeRestorePrompt}
+        onConfirm={confirmRestore}
+        title="떠난 게임 되살리기"
+        message={restorePrompt.game
+          ? `예전에 있던 「${restorePrompt.game.name}」이(가) 떠난 게임으로 남아 있습니다.${restorePrompt.game.retired_at ? ` (떠난 날 ${new Date(restorePrompt.game.retired_at).toLocaleDateString('ko-KR')})` : ''}\n되살리면 리뷰·기록이 그대로 이어지고 재고 1개로 다시 열립니다.\n\n소유자 — 비우면 동아리 소유`
+          : ""}
+        defaultValue={restorePrompt.game?.owner || ""}
+        placeholder="소유자 이름 (비우면 동아리)"
+        confirmText="되살리기"
+        cancelText={restorePrompt.onDecline ? "새 게임으로 등록" : "취소"}
       />
 
       {/* Confirm 모달 */}

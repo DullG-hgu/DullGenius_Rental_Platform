@@ -8,6 +8,7 @@
  *   RENT : 활성 전부
  *   DIBS : due_date > now  (30분 만료)
  *   HOLD : borrowed_at <= now + 7일  (단체대여 lookahead 창, 기한이 지나도 관리자가 반납 처리할 때까지 점유)
+ *   OWNER: 활성 전부  (소유자 보관 — 주인이 가져감. 기한·연체 없음, 관리자 「돌아옴」까지 점유. 2026-11-29)
  * 이 중 HOLD 는 예전에 클라이언트에서 누락돼 있었습니다. 단체대여가 잡힌 게임이
  * "대여가능" 으로 표시되고, 실제로 찜하면 서버가 '재고가 없습니다' 로 거절하는
  * 불일치의 원인이었습니다. 공식을 바꿀 일이 있으면 서버 함수와 함께 고치세요.
@@ -49,11 +50,13 @@ export const calculateGameStatus = (game, gameRentals) => {
         const windowStart = new Date(now.getTime() + HOLD_LOOKAHEAD_MS);
         return new Date(r.borrowed_at) <= windowStart;
     });
+    // 소유자 보관(OWNER): 점유만 하고 대여자·기한·연체 계산에는 넣지 않는다 (rentals 대신 ownerHolds 로 따로 준다)
+    const ownerHolds = openRentals.filter(r => r.type === 'OWNER');
     const pickedUpHolds = activeHolds.filter(r => isHoldPickedUp(r, now));
     const upcomingHolds = activeHolds.filter(r => !isHoldPickedUp(r, now));
 
     // 2. 동적 재고 계산 (서버 공식과 동일)
-    const occupiedCount = activeDibs.length + activeRents.length + activeHolds.length;
+    const occupiedCount = activeDibs.length + activeRents.length + activeHolds.length + ownerHolds.length;
     const totalQuantity = game.quantity ?? 1;
     const realAvailableCount = Math.max(0, totalQuantity - occupiedCount);
 
@@ -93,6 +96,22 @@ export const calculateGameStatus = (game, gameRentals) => {
     const holdDueDate = earliestDue(activeHolds);
 
     // [Step B] 최종 상태(Status) 결정
+    // 00. 떠난 게임 — 부원 목록에는 안 나오고 상세 주소로만 열린다
+    if (game.retired_at) {
+        return {
+            status: '동아리에 없음',
+            adminStatus: '떠난 게임',
+            available_count: 0,
+            renter: null,
+            renterId: null,
+            dueDate: null,
+            holdDueDate: null,
+            active_rental_count: 0,
+            rentals: [],
+            ownerHolds: []
+        };
+    }
+
     // 0. 대여 불가(열람 전용 등) 우선 처리
     if (game.is_rentable === false) {
         return {
@@ -104,13 +123,19 @@ export const calculateGameStatus = (game, gameRentals) => {
             dueDate: null,
             holdDueDate: null,
             active_rental_count: 0,
-            rentals: []
+            rentals: [],
+            ownerHolds
         };
     }
+
+    // 소유자 보관만으로 재고가 0이 된 경우 (다른 대여·예약 없음)
+    const onlyOwnerHeld = realAvailableCount === 0 && ownerHolds.length > 0 && reservedCount === 0 && outCount === 0;
 
     // 1. 이용자(User)용 상태: 재고 우선
     if (realAvailableCount > 0) {
         status = '대여가능';
+    } else if (onlyOwnerHeld) {
+        status = '소유자 보관 중';
     } else if (reservedCount > 0 && outCount === 0) {
         status = '예약됨';
     } else {
@@ -122,14 +147,17 @@ export const calculateGameStatus = (game, gameRentals) => {
 
     // [MOD] 재고가 0인 경우 품절(대여중) 처리
     if (realAvailableCount === 0) {
-        if (reservedCount > 0 && outCount === 0) {
+        if (onlyOwnerHeld) {
+            adminStatus = '소유자 보관 중';
+        } else if (reservedCount > 0 && outCount === 0) {
             adminStatus = '예약됨';
         } else {
             adminStatus = '대여중';
         }
     } else {
         // [MOD] 재고가 1개 이상 남아있는 경우
-        if (occupiedCount > 0) {
+        // 소유자 보관만 있으면 「일부대여중」으로 치지 않는다 (빌려 간 사람이 없다)
+        if (occupiedCount - ownerHolds.length > 0) {
             adminStatus = '일부대여중'; // 재고가 남아있으나 빌려간/예약한 사람이 있는 경우
         } else {
             adminStatus = '대여가능';
@@ -146,6 +174,8 @@ export const calculateGameStatus = (game, gameRentals) => {
         holdDueDate,
         active_rental_count: activeRents.length,
         // 유효한 찜/대여/단체대여만 반환 (관리자 화면이 점유 사유를 볼 수 있어야 한다)
-        rentals: [...activeDibs, ...activeRents, ...activeHolds]
+        rentals: [...activeDibs, ...activeRents, ...activeHolds],
+        // 소유자 보관 건 — 관리자 「돌아옴」·「떠난 게임으로」 버튼용
+        ownerHolds
     };
 };

@@ -15,7 +15,11 @@ export const STATUS = {
   // [NEW] 호환성 및 V2 상태값
   RESERVED_V2: { ko: '예약됨', en: 'RESERVED', color: '#f1c40f' },
   RENTED_V2: { ko: '대여중', en: 'RENTED', color: '#e74c3c' },      // 대여중 (Red)
-  RENTED_NO_STOCK: { ko: '대여중', en: 'RENTED', color: '#e74c3c' } // 재고 없음 (Red)
+  RENTED_NO_STOCK: { ko: '대여중', en: 'RENTED', color: '#e74c3c' }, // 재고 없음 (Red)
+  // 2026-11-29 소유자 보관(rentals.type OWNER)·떠난 게임(games.retired_at)
+  OWNER_HELD: { ko: '소유자 보관 중', en: 'OWNER_HELD', color: '#16a085' },
+  RETIRED: { ko: '떠난 게임', en: 'RETIRED', color: '#7f8c8d' },     // 관리자 화면
+  NOT_IN_CLUB: { ko: '동아리에 없음', en: 'NOT_IN_CLUB', color: '#7f8c8d' } // 부원 화면 (떠난 게임)
 };
 
 // 기본 학기 설정 (fallback용). 런타임 분류에는 getCurrentSemester() 사용.

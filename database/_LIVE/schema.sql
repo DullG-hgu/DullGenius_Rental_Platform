@@ -1,7 +1,7 @@
 -- ================================================================
 -- SCHEMA — Tables (public schema 현재 배포 상태)
 -- 프로젝트: hptvqangstiaatdtusrg
--- 생성 시각: 2026. 11. 15. AM 11:12:54
+-- 생성 시각: 2026. 11. 29. PM 11:07:49
 -- 생성 스크립트: scripts/pull_schema.js
 -- (자동 생성 파일 — 직접 수정하지 마세요)
 -- ================================================================
@@ -407,7 +407,8 @@ CREATE TABLE public.games (
   base_game_id int4,  -- FK → games(id)
   best_players _int4,
   recommended_players _int4,
-  numplayers_votes int4
+  numplayers_votes int4,
+  retired_at timestamptz
 );
 
 -- ----------------------------------------------------------------

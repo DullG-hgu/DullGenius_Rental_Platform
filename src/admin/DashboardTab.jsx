@@ -1,6 +1,6 @@
 // src/admin/DashboardTab.js
 import { useState, useEffect } from 'react';
-import { adminUpdateGame, deleteGame, approveDibsByRenter, returnGamesByRenter, extendRentalsByRenter, fetchGameLogs, fetchAllLogs, fetchUsers, adminCancelDibs, markGameLost, returnRentalRequest } from '../api';
+import { adminUpdateGame, deleteGame, approveDibsByRenter, returnGamesByRenter, extendRentalsByRenter, fetchGameLogs, fetchAllLogs, fetchUsers, adminCancelDibs, markGameLost, returnRentalRequest, adminOwnerReclaim, adminOwnerReturn, adminRetireGame, adminRestoreGame } from '../api';
 import GameFormModal from './GameFormModal';
 import { saveGameEdit } from './saveGameEdit';
 import UserSelectModal from './UserSelectModal'; // [NEW]
@@ -100,7 +100,7 @@ function DashboardTab({ games, loading, onReload, users, workListOpen = false, o
   const [openContactId, setOpenContactId] = useState(null); // 📞 팝오버가 열린 game.id
   // 상태 칩의 대여중·찜 구분. 대여가능·연체 칩은 기존 onlyAvailable·onlyOverdue 를 그대로 써서
   // PC 필터의 「대여 가능만」 체크박스와 칩이 같은 값을 본다
-  const [statusFilter, setStatusFilter] = useState("all"); // 'all' | 'rented' | 'dibs'
+  const [statusFilter, setStatusFilter] = useState("all"); // 'all' | 'rented' | 'dibs' | 'owner'(소유자 보관) | 'retired'(떠난 게임)
   // 폰 폭에서 상태 칩·카테고리를 접어 두는 토글 (PC는 토글 없이 항상 노출 — Admin.css)
   const [filtersOpen, setFiltersOpen] = useState(false);
 
@@ -175,9 +175,16 @@ function DashboardTab({ games, loading, onReload, users, workListOpen = false, o
 
   const isGameRentedOut = (game) => game.adminStatus === '대여중' || game.adminStatus === '일부대여중';
   const hasDibs = (game) => game.adminStatus === '예약됨' || (game.rentals || []).some(r => r.type === 'DIBS' && !r.returned_at);
-  const filteredGames = statusFilter === "rented" ? baseFilteredGames.filter(isGameRentedOut)
-    : statusFilter === "dibs" ? baseFilteredGames.filter(hasDibs)
-    : baseFilteredGames;
+  // 소유자 보관(OWNER)·떠난 게임(retired_at) — 2026-11-29. 떠난 게임은 「떠난 게임」 칩에서만 보인다
+  const isRetired = (game) => !!game.retired_at;
+  const hasOwnerHold = (game) => (game.ownerHolds || []).length > 0;
+  const filteredGames = statusFilter === "retired" ? baseFilteredGames.filter(isRetired)
+    : (statusFilter === "rented" ? baseFilteredGames.filter(isGameRentedOut)
+      : statusFilter === "dibs" ? baseFilteredGames.filter(hasDibs)
+      : statusFilter === "owner" ? baseFilteredGames.filter(hasOwnerHold)
+      : baseFilteredGames).filter(game => !isRetired(game));
+  const ownerHoldCount = games.filter(hasOwnerHold).length;
+  const retiredCount = games.filter(isRetired).length;
 
   // 연체 여부 계산 (목록의 dueDate는 가장 이른 반납 예정일)
   // 판정은 rentalDue.js 한 곳 — 마감 시각을 넘기는 순간 연체 1일 (KST 달력 기준, 오늘의 할 일 카드와 같다)
@@ -196,7 +203,7 @@ function DashboardTab({ games, loading, onReload, users, workListOpen = false, o
   const selectStatus = (key) => {
     setOnlyOverdue(key === "overdue");
     setOnlyAvailable(key === "available");
-    setStatusFilter(key === "rented" || key === "dibs" ? key : "all");
+    setStatusFilter(["rented", "dibs", "owner", "retired"].includes(key) ? key : "all");
   };
   // 폰에서 숨기는 PC 상세 필터가 걸려 있으면(창을 줄인 경우 등) 안 보이는 채 목록을 거르지 않게 해제 칩을 띄운다
   const hiddenFilterActive = !!ownerFilter || difficultyFilter !== "전체" || playerFilter !== "all";
@@ -212,6 +219,9 @@ function DashboardTab({ games, loading, onReload, users, workListOpen = false, o
     { key: "dibs", label: "찜" },
     { key: "overdue", label: `연체 ${overdueCount}`, danger: overdueCount > 0 },
     { key: "available", label: "대여가능" },
+    // 있을 때만 (또는 지금 고른 칩일 때) 띄운다
+    ...(ownerHoldCount > 0 || statusFilter === "owner" ? [{ key: "owner", label: `소유자 보관 ${ownerHoldCount}` }] : []),
+    ...(retiredCount > 0 || statusFilter === "retired" ? [{ key: "retired", label: `떠난 게임 ${retiredCount}` }] : []),
   ];
 
   // 필터 초기화 함수
@@ -786,6 +796,109 @@ function DashboardTab({ games, loading, onReload, users, workListOpen = false, o
     );
   };
 
+  // ===== 소유자 보관·떠난 게임 (2026-11-29) =====
+  // 소유자 회수: 지정한 대여 건 → (지정 없음) 남은 재고가 있으면 재고 1개, 없고 대여가 1건이면 그 건
+  const handleOwnerReclaim = (game, rentalId) => {
+    const owner = game.owner?.trim();
+    if (!owner) return;
+    const openRents = (game.rentals || []).filter(r => r.type === 'RENT' && !r.returned_at);
+    let target = null;
+    if (rentalId) {
+      target = openRents.find(r => r.rental_id === rentalId) || null;
+      if (!target) {
+        showToast("바꿀 대여 기록을 찾을 수 없습니다.", { type: "warning" });
+        return;
+      }
+    } else if (game.available_count <= 0) {
+      if (openRents.length === 1) target = openRents[0];
+      else if (openRents.length > 1) {
+        showToast("대여 건이 여러 개입니다. 개별 목록에서 소유자가 가져간 건을 골라 주세요.", { type: "warning" });
+        return;
+      } else {
+        showToast("빌려 간 건도 남은 재고도 없습니다.", { type: "warning" });
+        return;
+      }
+    }
+    const who = target ? (target.renter_name || target.profiles?.name || "알 수 없음") : null;
+    const message = target
+      ? `[${game.name}] ${who}님의 대여 건을 소유자(${owner}) 보관으로 바꿉니다.\n\n연체·대여 통계에서 빠지고, 부원 화면에는 「소유자 보관 중」으로 보입니다.\n돌아오면 「돌아옴」을 눌러 주세요.`
+      : `[${game.name}] 남은 재고 1개를 소유자(${owner}) 보관으로 잡습니다.\n\n돌아오기 전까지 빌릴 수 없습니다. 돌아오면 「돌아옴」을 눌러 주세요.`;
+    showConfirmModal("소유자 회수", message, async () => {
+      try {
+        const res = await adminOwnerReclaim(game.id, target?.rental_id);
+        showToast(res.message || "소유자 보관으로 돌렸습니다.", { type: "success" });
+        onReload();
+      } catch (e) {
+        console.error('[DashboardTab] 소유자 회수 실패:', e);
+        showToast(`소유자 회수 실패: ${e.message || String(e)}`, { type: "error" });
+      }
+    }, "warning");
+  };
+
+  const handleOwnerReturn = (game, hold) => {
+    showConfirmModal(
+      "소유자 보관 — 돌아옴",
+      `[${game.name}] 소유자(${hold.renter_name || game.owner || "알 수 없음"})에게서 돌아왔습니까?\n\n다시 빌릴 수 있는 상태가 됩니다.`,
+      async () => {
+        try {
+          const res = await adminOwnerReturn(game.id, hold.rental_id);
+          showToast(res.message || "돌아옴 처리했습니다.", { type: "success" });
+          onReload();
+        } catch (e) {
+          console.error('[DashboardTab] 돌아옴 처리 실패:', e);
+          showToast(`돌아옴 처리 실패: ${e.message || String(e)}`, { type: "error" });
+        }
+      },
+      "info"
+    );
+  };
+
+  // 떠난 게임: 소유자 보관 건을 닫으며 재고 1개를 영영 뺀다. 마지막 1개면 부원 목록에서 빠진다 (기록·리뷰는 남는다)
+  const handleRetire = (game, hold) => {
+    const last = (game.quantity ?? 1) <= 1;
+    showPromptModal({
+      title: "떠난 게임으로",
+      message: `[${game.name}] 소유자 보관 건을 닫고 재고 1개를 영영 뺍니다.`
+        + (last
+          ? `\n마지막 1개라 부원 목록에서 빠집니다. 리뷰·기록은 남고, 같은 게임을 다시 들이면 게임 추가에서 되살릴 수 있습니다.`
+          : `\n남는 재고: ${(game.quantity ?? 1) - 1}개`)
+        + `\n\n메모 (선택, 예: 졸업)`,
+      defaultValue: "",
+      placeholder: "메모 (선택)",
+      inputType: "text",
+      onConfirm: async (note) => {
+        try {
+          const res = await adminRetireGame(game.id, hold?.rental_id, note?.trim());
+          showToast(res.message || "처리했습니다.", { type: "success" });
+          onReload();
+        } catch (e) {
+          console.error('[DashboardTab] 떠난 게임 처리 실패:', e);
+          showToast(`떠난 게임 처리 실패: ${e.message || String(e)}`, { type: "error" });
+        }
+      },
+    });
+  };
+
+  const handleRestore = (game) => {
+    showPromptModal({
+      title: "떠난 게임 되살리기",
+      message: `[${game.name}] 을(를) 재고 1개로 다시 들입니다. 리뷰·기록이 그대로 이어집니다.\n(더 있으면 되살린 뒤 재고 추가)\n\n소유자 — 비우면 동아리 소유`,
+      defaultValue: game.owner || "",
+      placeholder: "소유자 이름 (비우면 동아리)",
+      inputType: "text",
+      onConfirm: async (owner) => {
+        try {
+          const res = await adminRestoreGame(game.id, owner?.trim(), 1);
+          showToast(res.message || "되살렸습니다.", { type: "success" });
+          onReload();
+        } catch (e) {
+          console.error('[DashboardTab] 되살리기 실패:', e);
+          showToast(`되살리기 실패: ${e.message || String(e)}`, { type: "error" });
+        }
+      },
+    });
+  };
+
   const handleDelete = async (game) => {
     showConfirmModal(
       "게임 삭제",
@@ -1141,7 +1254,32 @@ function DashboardTab({ games, loading, onReload, users, workListOpen = false, o
                     onCancelDibs={handleCancelDibs}
                     onMarkLost={handleMarkLost}
                     onReturnHold={handleReturnHold}
+                    onOwnerReclaim={handleOwnerReclaim}
                   />
+                )}
+
+                {/* 소유자 보관 건 — 기한·연체 없음. 돌아오면 「돌아옴」, 영영 안 오면 「떠난 게임으로」 */}
+                {game.ownerHolds?.length > 0 && (
+                  <div style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "6px" }}>
+                    {game.ownerHolds.map(h => (
+                      <div key={h.rental_id} style={styles.ownerHoldRow}>
+                        <span style={{ flex: "1 1 160px", minWidth: 0, fontSize: "0.85em", color: "var(--admin-text-main)" }}>
+                          🏠 소유자 보관 · {h.renter_name || game.owner || "소유자"}
+                          {h.borrowed_at && <span style={{ color: "var(--admin-text-sub)" }}> · {new Date(h.borrowed_at).toLocaleDateString('ko-KR')}부터</span>}
+                        </span>
+                        <div className="admin-btn-row">
+                          <button onClick={() => handleOwnerReturn(game, h)} style={actionBtnStyle("#16a085")}>↩️ 돌아옴</button>
+                          <button onClick={() => handleRetire(game, h)} style={actionBtnStyle("#7f8c8d")}>떠난 게임으로</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {game.retired_at && (
+                  <div style={{ marginTop: "8px", fontSize: "0.85em", color: "var(--admin-text-sub)" }}>
+                    떠난 날 {new Date(game.retired_at).toLocaleDateString('ko-KR')} · 부원 목록에서 빠짐 (상세 주소는 열림)
+                  </div>
                 )}
               </div>
 
@@ -1175,6 +1313,13 @@ function DashboardTab({ games, loading, onReload, users, workListOpen = false, o
                 {/* 3. 현장대여 (재고가 남아있는 경우) */}
                 {game.available_count > 0 && (
                   <button onClick={() => handleDirectRent(game)} style={actionBtnStyle("var(--admin-card-bg)")}>✋ 현장대여</button>
+                )}
+
+                {/* 4. 소유자 회수 (소유자가 있는 게임 — 남은 재고 또는 빌려 간 건) / 떠난 게임 되살리기 */}
+                {game.retired_at ? (
+                  <button onClick={() => handleRestore(game)} style={actionBtnStyle("#16a085")}>되살리기</button>
+                ) : game.owner?.trim() && (game.available_count > 0 || game.rentals?.some(r => r.type === 'RENT' && !r.returned_at)) && (
+                  <button onClick={() => handleOwnerReclaim(game)} style={actionBtnStyle("#16a085")} title="소유자가 가져감 — 연체 대신 소유자 보관으로">🏠 소유자 회수</button>
                 )}
 
                 <button onClick={() => handleShowLogs(game)} style={{ ...actionBtnStyle("#2c3e50"), color: "#eee", border: "1px solid #555", padding: "6px 12px", fontSize: "1.1em" }} title="이력 조회" aria-label="이력 조회">📜</button>
@@ -1497,6 +1642,7 @@ const actionBtnStyle = (bgColor) => ({ padding: "6px 12px", border: "1px solid r
 const styles = {
   // admin-card class replaces styles.card
   statusBadge: { marginLeft: "8px", fontSize: "0.8em", padding: "2px 8px", borderRadius: "12px", color: "white" },
+  ownerHoldRow: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", padding: "8px 10px", borderRadius: "6px", background: "rgba(22, 160, 133, 0.12)", border: "1px solid rgba(22, 160, 133, 0.4)" },
 
   modalOverlay: {
     position: "fixed",

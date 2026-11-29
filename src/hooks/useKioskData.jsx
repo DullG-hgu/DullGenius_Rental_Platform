@@ -56,7 +56,8 @@ const useKioskData = ({ includeUsers = true } = {}) => {
             try {
                 const patched = (await fetchGamesByIds(ids)).filter(g => !g.error);
                 if (fullSeq.current !== startedFull) return;
-                const renamed = patched.some(p => { const g = gamesRef.current.find(x => String(x.id) === String(p.id)); return g && g.name !== p.name; });
+                // 떠난 게임(retired_at)은 목록에서 빠져야 한다 — 끼워 넣지 말고 전체 목록으로 (서버가 거른다)
+                const renamed = patched.some(p => { const g = gamesRef.current.find(x => String(x.id) === String(p.id)); return p.retired_at || (g && g.name !== p.name); });
                 if (!renamed) {
                     const fresh = patched.filter(g => latestPatchById.current.get(String(g.id)) === seq);
                     if (fresh.length === 0) return;

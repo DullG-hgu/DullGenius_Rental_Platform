@@ -159,6 +159,35 @@ async function run() {
         }
     }
 
+    // ── 4-1. 소유자 보관(OWNER)·떠난 게임(retired_at) 점검 (2026-11-29) ──
+    // OWNER 는 연체가 아니다(위 RENT 연체에 안 섞인다). 소유자 없는 게임의 OWNER, 떠난 게임에 남은 활성 기록·재고는 어긋남
+    section('4-1. 소유자 보관·떠난 게임');
+    const { data: custody, error: custodyErr } = await supabase
+        .from('rentals')
+        .select('rental_id, game_id, game_name, renter_name, borrowed_at, games(owner, retired_at)')
+        .eq('type', 'OWNER')
+        .is('returned_at', null);
+    const { data: retiredGames, error: retiredErr } = await supabase
+        .from('games')
+        .select('id, name, quantity, retired_at')
+        .not('retired_at', 'is', null);
+    if (custodyErr || retiredErr) {
+        console.log(`${FAIL} 조회 오류: ${(custodyErr || retiredErr).message}`);
+    } else {
+        console.log(`${INFO} 소유자 보관 중: ${custody.length}건, 떠난 게임: ${retiredGames.length}개`);
+        custody.forEach(r => {
+            const days = Math.round((Date.now() - new Date(r.borrowed_at)) / 86400000);
+            console.log(`   • [${r.game_name}] 소유자=${r.renter_name || '?'} — ${days}일째 보관`);
+        });
+        const noOwner = custody.filter(r => !r.games?.owner?.trim());
+        if (noOwner.length > 0) console.log(`${WARN} 소유자 없는 게임의 소유자 보관 ${noOwner.length}건: ${noOwner.map(r => r.game_name).join(', ')}`);
+        const retiredOpen = (activeRent || []).filter(r => retiredGames.some(g => g.name === r.game_name));
+        const retiredQty = retiredGames.filter(g => (g.quantity ?? 0) > 0);
+        if (retiredOpen.length > 0) console.log(`${WARN} 떠난 게임에 열린 기록 ${retiredOpen.length}건: ${retiredOpen.map(r => r.game_name).join(', ')}`);
+        if (retiredQty.length > 0) console.log(`${WARN} 재고가 남은 떠난 게임 ${retiredQty.length}개: ${retiredQty.map(g => g.name).join(', ')}`);
+        if (noOwner.length === 0 && retiredOpen.length === 0 && retiredQty.length === 0) console.log(`${PASS} 어긋남 없음`);
+    }
+
     // ── 5. cleanup_expired_dibs 함수 존재 여부 ──
     section('5. cleanup_expired_dibs RPC 존재 확인');
     const { data: cleanupResult, error: cleanupErr } = await supabase.rpc('cleanup_expired_dibs');

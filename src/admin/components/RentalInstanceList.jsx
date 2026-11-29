@@ -17,7 +17,8 @@ import HoldOverdueBadge from './HoldOverdueBadge';
  * @param {Function} props.onMarkLost - 개별 분실 처리 핸들러 (game, rentalId) => void
  */
 // onReturnHold(game, rental): 단체 대여 반납(신청 단위). 넘기지 않으면 HOLD 행은 안내만 둔다 (반납 RPC 연결 전)
-const RentalInstanceList = ({ game, onReturn, onReceive, onExtend, onCancelDibs, onMarkLost, onReturnHold }) => {
+// onOwnerReclaim(game, rentalId): 소유자가 가져간 대여 건을 소유자 보관으로 바꾼다 (소유자가 있는 게임만, 2026-11-29)
+const RentalInstanceList = ({ game, onReturn, onReceive, onExtend, onCancelDibs, onMarkLost, onReturnHold, onOwnerReclaim }) => {
     if (!game.rentals || game.rentals.length <= 1) return null;
 
     return (
@@ -123,6 +124,15 @@ const RentalInstanceList = ({ game, onReturn, onReceive, onExtend, onCancelDibs,
                                     >
                                         분실
                                     </button>
+                                    {onOwnerReclaim && game.owner?.trim() && (
+                                        <button
+                                            onClick={() => onOwnerReclaim(game, r.rental_id)}
+                                            style={btnStyle("#16a085")}
+                                            title="소유자가 가져간 건 — 연체에서 빼고 소유자 보관으로"
+                                        >
+                                            소유자 회수
+                                        </button>
+                                    )}
                                 </div>
                             )}
                         </div>

@@ -7,6 +7,8 @@ import { supabase } from '../lib/supabaseClient.jsx';
 const ACTIONS = [
   ['RENT', '대여'], ['RETURN', '반납'], ['DIBS', '찜'], ['DIBS_END', '찜 종료'],
   ['SEARCH', '검색'], ['VIEW', '상세 조회'],
+  ['OWNER_RECLAIM', '소유자 회수'], ['OWNER_RETURN', '소유자 보관 돌아옴'],
+  ['GAME_RETIRE', '떠난 게임'], ['GAME_RESTORE', '떠난 게임 되살림'],
 ];
 
 const CARD_STYLE = {

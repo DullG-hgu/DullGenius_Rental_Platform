@@ -488,7 +488,20 @@ function GameDetail() {
         {isMurder(game) && <GameTierCard game={game} />}
 
         <div className="main-action-area">
-          {game.status === "대여 불가" ? (
+          {game.status === "동아리에 없음" ? (
+            <>
+              <div className="action-note">
+                <strong>지금은 동아리에 없는 게임</strong>
+                <p>소유자가 가져간 게임. 다시 들여오면 리뷰·기록 그대로 대여 재개</p>
+              </div>
+              <button onClick={handleMiss} className="main-btn miss">아쉬워요 (입고 요청)</button>
+            </>
+          ) : game.status === "소유자 보관 중" ? (
+            <>
+              <button disabled className="main-btn using">소유자 보관 중</button>
+              <p className="action-hint">소유자가 잠시 가져간 게임. 돌아오면 다시 대여 가능</p>
+            </>
+          ) : game.status === "대여 불가" ? (
             <button disabled className="main-btn using">대여 불가 (열람 전용)</button>
           ) : isMyDibs ? (
             <section className="pickup-panel" aria-label="찜 수령 안내">

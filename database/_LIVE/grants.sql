@@ -1,7 +1,7 @@
 -- ================================================================
 -- GRANTS — anon / authenticated 실효 권한 (RLS 이전 단계)
 -- 프로젝트: hptvqangstiaatdtusrg
--- 생성 시각: 2026. 11. 15. AM 11:13:08
+-- 생성 시각: 2026. 11. 29. PM 11:08:06
 -- 생성 스크립트: scripts/pull_schema.js
 -- (자동 생성 파일 — 직접 수정하지 마세요)
 -- ================================================================
@@ -12,7 +12,7 @@
 --   테이블 GRANT 는 RLS 정책과 AND 로 작동한다. anon 에게는 쓰기 GRANT 가 없어야 한다.
 
 -- ----------------------------------------------------------------
--- 함수 EXECUTE  (160개)
+-- 함수 EXECUTE  (164개)
 -- ----------------------------------------------------------------
 -- anon  auth  security  function
 --  -     -    INVOKER   _active_rentals_json(p_game_id integer, p_uid uuid, p_admin boolean)
@@ -51,7 +51,11 @@
 --  -     Y    DEFINER   admin_list_dues_proofs(p_semester text)
 --  -     Y    DEFINER   admin_list_game_info_reports(p_status text, p_limit integer)
 --  -     Y    DEFINER   admin_mark_lost(p_game_id integer, p_rental_id uuid)
+--  -     Y    DEFINER   admin_owner_reclaim(p_game_id integer, p_rental_id uuid)
+--  -     Y    DEFINER   admin_owner_return(p_game_id integer, p_rental_id uuid)
 --  -     Y    DEFINER   admin_rent_game(p_game_id integer, p_renter_name text, p_user_id uuid, p_rental_id uuid)
+--  -     Y    DEFINER   admin_restore_game(p_game_id integer, p_owner text, p_quantity integer)
+--  -     Y    DEFINER   admin_retire_game(p_game_id integer, p_rental_id uuid, p_note text)
 --  -     Y    DEFINER   admin_return_game(p_game_id integer, p_renter_name text, p_user_id uuid, p_rental_id uuid)
 --  -     Y    DEFINER   admin_review_dues_proof(p_id uuid, p_action text)
 --  -     Y    DEFINER   admin_set_game_info_report_status(p_id uuid, p_status text)
