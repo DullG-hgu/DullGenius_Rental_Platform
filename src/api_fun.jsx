@@ -203,3 +203,23 @@ export const resetTierLabels = (slug, userId) => callRpc('fun_tier_admin_reset_l
 
 // [Admin] 티어표 통계 — { lists, participants, public, community: fun_tier_community 결과 }
 export const fetchTierAdminStats = (slug) => callRpc('fun_tier_admin_stats', { p_slug: slug });
+
+// ==========================================
+// 전략게임 평가실 — spec_fun_records.md §7. 모든 읽기·쓰기는 fun_rating_* RPC 로만
+// ==========================================
+
+// [Public] 웨이트 상위 50 + 축별 평균 — { raters, min_count, games: [{ id, name, weight, rank, rentable, honor, raters, n:{axis}, avg:{axis|null} }] }
+export const fetchRatingBoard = () => callRpc('fun_rating_board');
+
+// [Member] 내 평가 전부 — { "<game_id>": { control, downtime, autonomy, interaction, intuition, design, updated_at } }
+export const fetchMyRatings = () => callRpc('fun_rating_my');
+
+// [Member] 한 게임 평가 저장. scores = { control: 1~5|null, ... }. 전부 null 이면 지우기 — { ok, mine }
+export const saveMyRating = (gameId, scores) => callRpc('fun_rating_save', { p_game_id: gameId, p_scores: scores });
+
+// [Member] 한 게임 평가 지우기
+export const deleteMyRating = (gameId) => callRpc('fun_rating_delete', { p_game_id: gameId });
+
+// [Admin] 평가실 분류 — 'include'(명예 포함) | 'exclude'(제외) | null(자동)
+export const fetchRatingOverride = (gameId) => callRpc('admin_get_rating_override', { p_game_id: gameId });
+export const setRatingOverride = (gameId, mode) => callRpc('admin_set_rating_override', { p_game_id: gameId, p_mode: mode });

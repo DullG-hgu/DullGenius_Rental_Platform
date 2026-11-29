@@ -5,6 +5,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useToast } from '../contexts/ToastContext'; // [NEW]
 import { searchBGG, fetchBGGGame, searchKoreanImages, checkGameExists, suggestGenresAI } from '../api';
 import BaseGamePicker from './BaseGamePicker';
+import RatingOverrideField from './RatingOverrideField';
 import PoweredByBGG from '../components/PoweredByBGG';
 
 const BGG_ALLOWED_TYPES = new Set(['boardgame', 'boardgameexpansion']);
@@ -560,6 +561,8 @@ function GameFormModal({ isOpen, onClose, initialData, onSubmit, title, onDuplic
           onChange={(id) => setFormData(prev => ({ ...prev, base_game_id: id }))}
           disabled={busy}
         />
+
+        <RatingOverrideField gameId={initialData?.id} disabled={busy} />
 
         <div className="admin-form-group">
           <label className="admin-label">장르</label>
