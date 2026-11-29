@@ -135,7 +135,7 @@
 ## 6. 집계
 
 - 축별 단순 평균 + 축별 평가 인원 (NULL 제외)
-- tester 계정 제외 (티어표와 같이 `user_roles.role_key='tester'` NOT EXISTS). 개발자 계정은 넣는다 — 실제로 해 본 사람의 의견
+- tester 계정 제외 (티어표와 같이 `user_roles.role_key='tester'` NOT EXISTS). 개발자 계정도 tester 라 함께 빠진다 — 사용자가 알고 정한 것 (2026-11-30)
 - 전체 평가 회원 수는 머리말에 표시
 
 ## 7. RPC
