@@ -1,7 +1,7 @@
 -- ================================================================
 -- GRANTS — anon / authenticated 실효 권한 (RLS 이전 단계)
 -- 프로젝트: hptvqangstiaatdtusrg
--- 생성 시각: 2026. 11. 29. PM 11:08:06
+-- 생성 시각: 2026. 11. 30. AM 2:09:10
 -- 생성 스크립트: scripts/pull_schema.js
 -- (자동 생성 파일 — 직접 수정하지 마세요)
 -- ================================================================
@@ -12,7 +12,7 @@
 --   테이블 GRANT 는 RLS 정책과 AND 로 작동한다. anon 에게는 쓰기 GRANT 가 없어야 한다.
 
 -- ----------------------------------------------------------------
--- 함수 EXECUTE  (164개)
+-- 함수 EXECUTE  (171개)
 -- ----------------------------------------------------------------
 -- anon  auth  security  function
 --  -     -    INVOKER   _active_rentals_json(p_game_id integer, p_uid uuid, p_admin boolean)
@@ -24,6 +24,7 @@
 --  Y     Y    INVOKER   _event_is_full(p_event_id uuid)
 --  Y     Y    INVOKER   _event_make_depositor_name(p_event_slug text, p_name text)
 --  -     -    INVOKER   _fun_my_game_status(p_uid uuid)
+--  -     -    INVOKER   _fun_rating_pool()
 --  -     -    INVOKER   _fun_tier_my_json(p_uid uuid, p_template fun_tier_templates)
 --  -     -    INVOKER   _fun_tier_pool(p_filter jsonb)
 --  -     -    INVOKER   _fun_wc_apply_picks(p_run fun_worldcup_runs, p_picks jsonb)
@@ -48,6 +49,7 @@
 --  -     Y    DEFINER   admin_clear_dues_proof_images(p_semester text)
 --  -     Y    DEFINER   admin_cron_status(p_limit integer)
 --  -     Y    DEFINER   admin_extend_rentals(p_user_id uuid, p_renter_name text, p_game_id integer, p_rental_id uuid, p_days integer)
+--  -     Y    DEFINER   admin_get_rating_override(p_game_id integer)
 --  -     Y    DEFINER   admin_list_dues_proofs(p_semester text)
 --  -     Y    DEFINER   admin_list_game_info_reports(p_status text, p_limit integer)
 --  -     Y    DEFINER   admin_mark_lost(p_game_id integer, p_rental_id uuid)
@@ -59,6 +61,7 @@
 --  -     Y    DEFINER   admin_return_game(p_game_id integer, p_renter_name text, p_user_id uuid, p_rental_id uuid)
 --  -     Y    DEFINER   admin_review_dues_proof(p_id uuid, p_action text)
 --  -     Y    DEFINER   admin_set_game_info_report_status(p_id uuid, p_status text)
+--  -     Y    DEFINER   admin_set_rating_override(p_game_id integer, p_mode text)
 --  -     Y    DEFINER   admin_update_user_roles(p_user_id uuid, p_role_keys text[])
 --  -     Y    DEFINER   cancel_dibs(p_game_id integer, p_user_id uuid)
 --  -     Y    DEFINER   cancel_rental_request(p_request_id uuid, p_reason text)
@@ -99,6 +102,10 @@
 --  -     -    INVOKER   fun_quiz_score(p_answers smallint[])
 --  -     Y    DEFINER   fun_quiz_set_public(p_public boolean)
 --  -     Y    DEFINER   fun_quiz_submit(p_answers smallint[], p_consent boolean, p_version text)
+--  Y     Y    DEFINER   fun_rating_board()
+--  -     Y    DEFINER   fun_rating_delete(p_game_id integer)
+--  -     Y    DEFINER   fun_rating_my()
+--  -     Y    DEFINER   fun_rating_save(p_game_id integer, p_scores jsonb)
 --  -     Y    DEFINER   fun_tier_admin_reset_labels(p_slug text, p_user_id uuid)
 --  -     Y    DEFINER   fun_tier_admin_stats(p_slug text)
 --  Y     Y    DEFINER   fun_tier_community(p_slug text)

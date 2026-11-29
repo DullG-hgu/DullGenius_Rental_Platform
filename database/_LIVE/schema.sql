@@ -1,12 +1,12 @@
 -- ================================================================
 -- SCHEMA — Tables (public schema 현재 배포 상태)
 -- 프로젝트: hptvqangstiaatdtusrg
--- 생성 시각: 2026. 11. 29. PM 11:07:49
+-- 생성 시각: 2026. 11. 30. AM 2:08:54
 -- 생성 스크립트: scripts/pull_schema.js
 -- (자동 생성 파일 — 직접 수정하지 마세요)
 -- ================================================================
 
--- 총 38개 테이블
+-- 총 40개 테이블
 
 -- ----------------------------------------------------------------
 -- 테이블: allowed_users
@@ -198,6 +198,32 @@ CREATE TABLE public.fun_quiz_responses (
   version text NOT NULL,
   consented_at timestamptz NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- ----------------------------------------------------------------
+-- 테이블: fun_rating_overrides
+-- ----------------------------------------------------------------
+CREATE TABLE public.fun_rating_overrides (
+  game_id int4 NOT NULL PRIMARY KEY,  -- FK → games(id)
+  mode text NOT NULL,
+  note text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- ----------------------------------------------------------------
+-- 테이블: fun_rating_scores
+-- ----------------------------------------------------------------
+CREATE TABLE public.fun_rating_scores (
+  user_id uuid NOT NULL PRIMARY KEY,  -- FK → users(id)
+  game_id int4 NOT NULL PRIMARY KEY,  -- FK → games(id)
+  control int2,
+  downtime int2,
+  autonomy int2,
+  interaction int2,
+  intuition int2,
+  design int2,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
 );
 
 -- ----------------------------------------------------------------

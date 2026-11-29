@@ -1,12 +1,12 @@
 -- ================================================================
 -- FUNCTIONS — public schema 현재 배포 상태
 -- 프로젝트: hptvqangstiaatdtusrg
--- 생성 시각: 2026. 11. 29. PM 11:07:46
+-- 생성 시각: 2026. 11. 30. AM 2:08:51
 -- 생성 스크립트: scripts/pull_schema.js
 -- (자동 생성 파일 — 직접 수정하지 마세요)
 -- ================================================================
 
--- 총 164개 함수
+-- 총 171개 함수
 
 -- ----------------------------------------------------------------
 -- 함수: _active_rentals_json
@@ -220,6 +220,34 @@ AS $function$
          CASE WHEN m.game_id IS NULL OR rent.at > m.updated_at THEN 'rental' ELSE m.source END,
          CASE WHEN m.game_id IS NULL OR rent.at > m.updated_at THEN rent.at ELSE m.updated_at END
   FROM m FULL JOIN rent ON rent.game_id = m.game_id
+$function$
+
+-- ----------------------------------------------------------------
+-- 함수: _fun_rating_pool
+-- ----------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public._fun_rating_pool()
+ RETURNS TABLE(game_id integer, honor boolean)
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  WITH base AS (
+    SELECT g.id, g.difficulty, o.mode
+    FROM public.games g
+    LEFT JOIN public.fun_rating_overrides o ON o.game_id = g.id
+    WHERE g.retired_at IS NULL AND g.base_game_id IS NULL
+      AND ((g.category = '보드게임' AND g.difficulty IS NOT NULL) OR o.mode = 'include')
+      AND o.mode IS DISTINCT FROM 'exclude'
+  ), inc AS (
+    SELECT id FROM base WHERE mode = 'include'
+  ), rest AS (
+    SELECT id FROM base WHERE mode IS NULL
+    ORDER BY difficulty DESC, id
+    LIMIT GREATEST(0, 50 - (SELECT count(*) FROM inc))
+  )
+  SELECT id, true FROM inc
+  UNION ALL
+  SELECT id, false FROM rest
 $function$
 
 -- ----------------------------------------------------------------
@@ -538,21 +566,6 @@ $function$
 -- ----------------------------------------------------------------
 -- 함수: _fun_wc_pool_for
 -- ----------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public._fun_wc_pool_for(p_filter jsonb, p_players integer, p_weights text[])
- RETURNS SETOF integer
- LANGUAGE sql
- STABLE
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-  SELECT p.id
-  FROM public._fun_wc_pool_for(p_filter, p_players) AS p(id)
-  JOIN public.games g ON g.id = p.id
-  WHERE p_weights IS NULL OR public._fun_wc_weight_key(g.difficulty) = ANY (p_weights)
-$function$
-
--- ----------------------------------------------------------------
--- 함수: _fun_wc_pool_for
--- ----------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public._fun_wc_pool_for(p_filter jsonb, p_players integer)
  RETURNS SETOF integer
  LANGUAGE sql
@@ -565,6 +578,21 @@ AS $function$
   WHERE p_players IS NULL
      OR (g.min_players IS NOT NULL AND g.max_players IS NOT NULL
          AND g.min_players <= p_players AND g.max_players >= p_players)
+$function$
+
+-- ----------------------------------------------------------------
+-- 함수: _fun_wc_pool_for
+-- ----------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public._fun_wc_pool_for(p_filter jsonb, p_players integer, p_weights text[])
+ RETURNS SETOF integer
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  SELECT p.id
+  FROM public._fun_wc_pool_for(p_filter, p_players) AS p(id)
+  JOIN public.games g ON g.id = p.id
+  WHERE p_weights IS NULL OR public._fun_wc_weight_key(g.difficulty) = ANY (p_weights)
 $function$
 
 -- ----------------------------------------------------------------
@@ -1096,6 +1124,21 @@ BEGIN
     END IF;
 
     RETURN jsonb_build_object('success', true, 'message', v_count || '건 연장 처리 완료', 'new_due_date', v_new_due_date, 'count', v_count);
+END;
+$function$
+
+-- ----------------------------------------------------------------
+-- 함수: admin_get_rating_override
+-- ----------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.admin_get_rating_override(p_game_id integer)
+ RETURNS text
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+BEGIN
+  IF NOT public.is_admin() THEN RAISE EXCEPTION '권한이 없습니다.'; END IF;
+  RETURN (SELECT mode FROM public.fun_rating_overrides WHERE game_id = p_game_id);
 END;
 $function$
 
@@ -1721,6 +1764,29 @@ BEGIN
       resolved_by = CASE WHEN p_status = 'pending' THEN NULL ELSE auth.uid() END
   WHERE id = p_id;
   IF NOT FOUND THEN RAISE EXCEPTION '신고를 찾을 수 없습니다.'; END IF;
+END;
+$function$
+
+-- ----------------------------------------------------------------
+-- 함수: admin_set_rating_override
+-- ----------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.admin_set_rating_override(p_game_id integer, p_mode text)
+ RETURNS text
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+BEGIN
+  IF NOT public.is_admin() THEN RAISE EXCEPTION '권한이 없습니다.'; END IF;
+  IF p_mode IS NULL THEN
+    DELETE FROM public.fun_rating_overrides WHERE game_id = p_game_id;
+    RETURN NULL;
+  END IF;
+  IF p_mode NOT IN ('include', 'exclude') THEN RAISE EXCEPTION '분류 값이 올바르지 않습니다.'; END IF;
+  INSERT INTO public.fun_rating_overrides (game_id, mode, note)
+  VALUES (p_game_id, p_mode, CASE p_mode WHEN 'include' THEN '명예 전략게임' ELSE '전략게임 아님' END)
+  ON CONFLICT (game_id) DO UPDATE SET mode = EXCLUDED.mode, note = EXCLUDED.note, updated_at = now();
+  RETURN p_mode;
 END;
 $function$
 
@@ -3518,6 +3584,154 @@ BEGIN
   RETURNING * INTO v_row;
 
   RETURN public.fun_quiz_result_json(v_row);
+END;
+$function$
+
+-- ----------------------------------------------------------------
+-- 함수: fun_rating_board
+-- ----------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.fun_rating_board()
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  WITH pool AS (
+    SELECT p.game_id, p.honor, g.name, g.difficulty, g.is_rentable
+    FROM public._fun_rating_pool() p JOIN public.games g ON g.id = p.game_id
+  ), s AS (
+    SELECT r.* FROM public.fun_rating_scores r
+    WHERE r.game_id IN (SELECT game_id FROM pool)
+      AND NOT EXISTS (SELECT 1 FROM public.user_roles ur WHERE ur.user_id = r.user_id AND ur.role_key = 'tester')
+  ), agg AS (
+    SELECT game_id,
+      count(control) n1, avg(control) a1, count(downtime) n2, avg(downtime) a2,
+      count(autonomy) n3, avg(autonomy) a3, count(interaction) n4, avg(interaction) a4,
+      count(intuition) n5, avg(intuition) a5, count(design) n6, avg(design) a6,
+      count(*) n
+    FROM s GROUP BY game_id
+  )
+  SELECT jsonb_build_object(
+    'raters', (SELECT count(DISTINCT user_id) FROM s),
+    'min_count', 3,
+    'games', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'id', p.game_id, 'name', p.name, 'weight', p.difficulty,
+        'rank', p.rk, 'rentable', COALESCE(p.is_rentable, true), 'honor', p.honor,
+        'raters', COALESCE(a.n, 0),
+        'n', jsonb_build_object('control', COALESCE(a.n1,0), 'downtime', COALESCE(a.n2,0), 'autonomy', COALESCE(a.n3,0),
+                                'interaction', COALESCE(a.n4,0), 'intuition', COALESCE(a.n5,0), 'design', COALESCE(a.n6,0)),
+        'avg', jsonb_build_object(
+          'control',     CASE WHEN a.n1 >= 3 THEN round(a.a1, 2) END,
+          'downtime',    CASE WHEN a.n2 >= 3 THEN round(a.a2, 2) END,
+          'autonomy',    CASE WHEN a.n3 >= 3 THEN round(a.a3, 2) END,
+          'interaction', CASE WHEN a.n4 >= 3 THEN round(a.a4, 2) END,
+          'intuition',   CASE WHEN a.n5 >= 3 THEN round(a.a5, 2) END,
+          'design',      CASE WHEN a.n6 >= 3 THEN round(a.a6, 2) END)
+      ) ORDER BY p.rk)
+      FROM (SELECT pool.*, row_number() OVER (ORDER BY difficulty DESC NULLS LAST, game_id) rk FROM pool) p
+      LEFT JOIN agg a ON a.game_id = p.game_id
+    ), '[]'::jsonb)
+  )
+$function$
+
+-- ----------------------------------------------------------------
+-- 함수: fun_rating_delete
+-- ----------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.fun_rating_delete(p_game_id integer)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v_uid uuid := auth.uid();
+BEGIN
+  IF v_uid IS NULL THEN RAISE EXCEPTION '로그인이 필요합니다.'; END IF;
+  DELETE FROM public.fun_rating_scores WHERE user_id = v_uid AND game_id = p_game_id;
+  DELETE FROM public.user_game_marks WHERE user_id = v_uid AND game_id = p_game_id AND source = 'rating';
+  RETURN true;
+END;
+$function$
+
+-- ----------------------------------------------------------------
+-- 함수: fun_rating_my
+-- ----------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.fun_rating_my()
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v_uid uuid := auth.uid();
+BEGIN
+  IF v_uid IS NULL THEN RAISE EXCEPTION '로그인이 필요합니다.'; END IF;
+  RETURN COALESCE((
+    SELECT jsonb_object_agg(r.game_id::text, jsonb_build_object(
+      'control', r.control, 'downtime', r.downtime, 'autonomy', r.autonomy,
+      'interaction', r.interaction, 'intuition', r.intuition, 'design', r.design,
+      'updated_at', r.updated_at))
+    FROM public.fun_rating_scores r WHERE r.user_id = v_uid
+  ), '{}'::jsonb);
+END;
+$function$
+
+-- ----------------------------------------------------------------
+-- 함수: fun_rating_save
+-- ----------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.fun_rating_save(p_game_id integer, p_scores jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v_uid  uuid := auth.uid();
+  v_keys text[] := ARRAY['control', 'downtime', 'autonomy', 'interaction', 'intuition', 'design'];
+  v_k    text;
+  v_v    jsonb;
+  v_row  public.fun_rating_scores%ROWTYPE;
+BEGIN
+  IF v_uid IS NULL THEN RAISE EXCEPTION '로그인이 필요합니다.'; END IF;
+  IF jsonb_typeof(p_scores) IS DISTINCT FROM 'object' THEN RAISE EXCEPTION '평가 형식이 올바르지 않습니다.'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public._fun_rating_pool() p WHERE p.game_id = p_game_id) THEN
+    RAISE EXCEPTION '평가 대상 게임이 아닙니다.';
+  END IF;
+  FOR v_k, v_v IN SELECT key, value FROM jsonb_each(p_scores) LOOP
+    IF NOT (v_k = ANY (v_keys)) THEN RAISE EXCEPTION '알 수 없는 평가 항목입니다.'; END IF;
+    IF jsonb_typeof(v_v) NOT IN ('null', 'number') THEN RAISE EXCEPTION '점수 형식이 올바르지 않습니다.'; END IF;
+    IF jsonb_typeof(v_v) = 'number' AND (v_v::numeric NOT IN (1, 2, 3, 4, 5)) THEN
+      RAISE EXCEPTION '점수는 1~5 사이여야 합니다.';
+    END IF;
+  END LOOP;
+
+  IF NOT EXISTS (SELECT 1 FROM jsonb_each(p_scores) WHERE jsonb_typeof(value) = 'number') THEN
+    PERFORM public.fun_rating_delete(p_game_id);
+    RETURN jsonb_build_object('ok', true, 'mine', NULL);
+  END IF;
+
+  INSERT INTO public.fun_rating_scores AS r (user_id, game_id, control, downtime, autonomy, interaction, intuition, design)
+  VALUES (v_uid, p_game_id,
+    (p_scores ->> 'control')::smallint, (p_scores ->> 'downtime')::smallint, (p_scores ->> 'autonomy')::smallint,
+    (p_scores ->> 'interaction')::smallint, (p_scores ->> 'intuition')::smallint, (p_scores ->> 'design')::smallint)
+  ON CONFLICT (user_id, game_id) DO UPDATE SET
+    control = EXCLUDED.control, downtime = EXCLUDED.downtime, autonomy = EXCLUDED.autonomy,
+    interaction = EXCLUDED.interaction, intuition = EXCLUDED.intuition, design = EXCLUDED.design,
+    updated_at = now()
+  RETURNING * INTO v_row;
+
+  -- 해봄: 이미 played 면 출처를 덮지 않는다. unplayed·없음은 played(rating) 로.
+  INSERT INTO public.user_game_marks AS um (user_id, game_id, status, source)
+  VALUES (v_uid, p_game_id, 'played', 'rating')
+  ON CONFLICT (user_id, game_id) DO UPDATE
+    SET status = 'played', source = 'rating', run_id = NULL, updated_at = now()
+    WHERE um.status <> 'played';
+
+  RETURN jsonb_build_object('ok', true, 'mine', jsonb_build_object(
+    'control', v_row.control, 'downtime', v_row.downtime, 'autonomy', v_row.autonomy,
+    'interaction', v_row.interaction, 'intuition', v_row.intuition, 'design', v_row.design,
+    'updated_at', v_row.updated_at));
 END;
 $function$
 
