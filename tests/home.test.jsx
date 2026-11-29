@@ -178,13 +178,13 @@ const paid = () => Object.assign(auth, { user: { id: 'me' }, profile: { name: '�
 it('orders the page: my rentals → search → situation picks → trending → playground', async () => {
     paid();
     data.config = [{ key: 'a', label: '가볍게', value: '#가볍게' }];
-    data.games = [{ id: 1, name: '보난자', category: '전략', tags: '#가볍게', rentals: [] }];
+    data.games = [{ id: 1, name: '보난자', category: '전략', tags: '#가볍게', rentals: [{ rental_id: 'r1', type: 'RENT', user_id: 'me', due_date: at(86400000) }] }];
     data.trending = [{ id: 1, name: '보난자', category: '전략' }];
     const { container } = await mount();
     const html = container.innerHTML;
     const pos = (needle) => html.indexOf(needle);
-    expect(pos('대여 기록·찜 목록')).toBeGreaterThan(-1);
-    expect(pos('대여 기록·찜 목록')).toBeLessThan(pos('어떤 게임을 찾으세요'));
+    expect(pos('내 대여')).toBeGreaterThan(-1);
+    expect(pos('내 대여')).toBeLessThan(pos('어떤 게임을 찾으세요'));
     expect(pos('어떤 게임을 찾으세요')).toBeLessThan(pos('#가볍게'));
     expect(pos('#가볍게')).toBeLessThan(pos('요즘 뜨는 게임'));
     expect(pos('요즘 뜨는 게임')).toBeLessThan(pos('home-play-toggle'));
@@ -217,12 +217,13 @@ it('my rentals card highlights an overdue rental', async () => {
     expect(card.textContent).toMatch(/연체 \d+일/);
 });
 
-it('with nothing rented or reserved, a single line remains as the way into my page', async () => {
+it('with nothing rented or reserved, nothing sits above the search box', async () => {
     paid();
     data.games = [{ id: 1, name: 'A', rentals: [] }];
-    await mount();
+    const { container } = await mount();
     expect(screen.queryByRole('link', { name: /내 대여/ })).toBeNull();
-    expect(screen.getByRole('link', { name: '대여 기록·찜 목록 →' }).getAttribute('href')).toBe('/mypage');
+    expect(screen.queryByRole('link', { name: /대여 기록·찜 목록/ })).toBeNull();
+    expect(container.querySelector('.home-my-card')).toBeNull();
 });
 
 it('a signed-in member who has not paid dues still sees the event rental / join pair instead', async () => {

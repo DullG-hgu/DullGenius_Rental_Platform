@@ -796,15 +796,3 @@
     flex-shrink: 0;
 }
 
-/* 대여·찜이 없을 때: 마이페이지 입구 한 줄 */
-.home-my-link {
-    display: block;
-    margin: 10px 16px 0;
-    padding: 10px 2px;
-    min-height: 44px;
-    box-sizing: border-box;
-    color: var(--home-primary);
-    font-size: 0.92rem;
-    font-weight: 600;
-    text-decoration: none;
-}
