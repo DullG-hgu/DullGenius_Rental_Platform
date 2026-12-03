@@ -165,7 +165,8 @@ const MyPage = () => {
       setPwForm({ currentPw: '', newPw: '', confirmPw: '' });
       setPwOpen(false);
     } catch (err) {
-      const wrongCurrent = ['current_password_mismatch', 'current_password_required', 'invalid_credentials'].includes(err?.code);
+      // 2026-12-03 운영 실측: 틀리면 current_password_invalid, 비우면 current_password_required (메시지는 둘 다 같은 영문)
+      const wrongCurrent = ['current_password_invalid', 'current_password_required'].includes(err?.code);
       showToast(wrongCurrent ? "현재 비밀번호가 올바르지 않습니다." : getAuthErrorMessage(err), { type: "error" });
     } finally {
       setPwLoading(false);
