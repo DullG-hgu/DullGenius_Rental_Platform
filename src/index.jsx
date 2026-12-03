@@ -25,6 +25,10 @@ if ('serviceWorker' in navigator) {
 }
 
 
+// 2025-12 ~ 2026-01 의 LoginModal 이 비로그인 대여 때 비밀번호를 평문으로 localStorage.user 에 저장했다.
+// 그 모달은 2026-01-28 부터 쓰지 않지만 옛 기기에 남은 값을 지운다 (2026-12-03). 지금은 아무도 이 키를 쓰지 않는다.
+try { localStorage.removeItem('user'); } catch { /* 저장소 접근 차단 환경 */ }
+
 // Disable pinch zoom
 document.addEventListener('gesturestart', function (e) {
     e.preventDefault();

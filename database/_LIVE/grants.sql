@@ -1,7 +1,7 @@
 -- ================================================================
 -- GRANTS — anon / authenticated 실효 권한 (RLS 이전 단계)
 -- 프로젝트: hptvqangstiaatdtusrg
--- 생성 시각: 2026. 12. 3. PM 6:32:51
+-- 생성 시각: 2026. 12. 3. PM 6:56:34
 -- 생성 스크립트: scripts/pull_schema.js
 -- (자동 생성 파일 — 직접 수정하지 마세요)
 -- ================================================================
@@ -235,7 +235,7 @@ GRANT DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON public.ro
 GRANT SELECT ON public.tags TO anon;
 GRANT SELECT ON public.tags TO authenticated;
 GRANT SELECT ON public.user_roles TO anon;
-GRANT DELETE, INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON public.user_roles TO authenticated;
+GRANT SELECT ON public.user_roles TO authenticated;
 
 -- ----------------------------------------------------------------
 -- 컬럼 단위 권한 (테이블 권한 없이 컬럼만 열린 것, 1개)

@@ -1,12 +1,12 @@
 -- ================================================================
 -- RLS POLICIES — public schema 현재 배포 상태
 -- 프로젝트: hptvqangstiaatdtusrg
--- 생성 시각: 2026. 12. 3. PM 6:32:40
+-- 생성 시각: 2026. 12. 3. PM 6:56:23
 -- 생성 스크립트: scripts/pull_schema.js
 -- (자동 생성 파일 — 직접 수정하지 마세요)
 -- ================================================================
 
--- 총 49개 정책
+-- 총 48개 정책
 
 -- ----------------------------------------------------------------
 -- 테이블: app_config  (3개 정책)
@@ -440,23 +440,15 @@ CREATE POLICY "Public read tags" ON public.tags
 ;
 
 -- ----------------------------------------------------------------
--- 테이블: user_roles  (4개 정책)
+-- 테이블: user_roles  (3개 정책)
 -- ----------------------------------------------------------------
 ALTER TABLE public.user_roles ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Admin Manage Roles" ON public.user_roles
+CREATE POLICY "Admins read all roles" ON public.user_roles
   AS PERMISSIVE
-  FOR ALL
+  FOR SELECT
   TO authenticated
   USING (is_admin())
-;
-
-CREATE POLICY "Admins can do everything on user_roles" ON public.user_roles
-  AS PERMISSIVE
-  FOR ALL
-  TO authenticated
-  USING (is_admin())
-  WITH CHECK (is_admin())
 ;
 
 CREATE POLICY "Read Own Roles" ON public.user_roles

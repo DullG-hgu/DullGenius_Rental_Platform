@@ -1,7 +1,7 @@
 -- ================================================================
 -- FUNCTIONS — public schema 현재 배포 상태
 -- 프로젝트: hptvqangstiaatdtusrg
--- 생성 시각: 2026. 12. 3. PM 6:32:34
+-- 생성 시각: 2026. 12. 3. PM 6:56:18
 -- 생성 스크립트: scripts/pull_schema.js
 -- (자동 생성 파일 — 직접 수정하지 마세요)
 -- ================================================================
@@ -566,6 +566,21 @@ $function$
 -- ----------------------------------------------------------------
 -- 함수: _fun_wc_pool_for
 -- ----------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public._fun_wc_pool_for(p_filter jsonb, p_players integer, p_weights text[])
+ RETURNS SETOF integer
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  SELECT p.id
+  FROM public._fun_wc_pool_for(p_filter, p_players) AS p(id)
+  JOIN public.games g ON g.id = p.id
+  WHERE p_weights IS NULL OR public._fun_wc_weight_key(g.difficulty) = ANY (p_weights)
+$function$
+
+-- ----------------------------------------------------------------
+-- 함수: _fun_wc_pool_for
+-- ----------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public._fun_wc_pool_for(p_filter jsonb, p_players integer)
  RETURNS SETOF integer
  LANGUAGE sql
@@ -578,21 +593,6 @@ AS $function$
   WHERE p_players IS NULL
      OR (g.min_players IS NOT NULL AND g.max_players IS NOT NULL
          AND g.min_players <= p_players AND g.max_players >= p_players)
-$function$
-
--- ----------------------------------------------------------------
--- 함수: _fun_wc_pool_for
--- ----------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public._fun_wc_pool_for(p_filter jsonb, p_players integer, p_weights text[])
- RETURNS SETOF integer
- LANGUAGE sql
- STABLE
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-  SELECT p.id
-  FROM public._fun_wc_pool_for(p_filter, p_players) AS p(id)
-  JOIN public.games g ON g.id = p.id
-  WHERE p_weights IS NULL OR public._fun_wc_weight_key(g.difficulty) = ANY (p_weights)
 $function$
 
 -- ----------------------------------------------------------------
@@ -1799,6 +1799,12 @@ CREATE OR REPLACE FUNCTION public.admin_update_user_roles(p_user_id uuid, p_role
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
+DECLARE
+    v_operator uuid := auth.uid();
+    v_is_super boolean;
+    v_privileged constant text[] := ARRAY['admin', 'executive', 'kiosk'];
+    v_before text[];
+    v_after text[] := COALESCE(p_role_keys, ARRAY[]::text[]);
 BEGIN
     IF NOT public.is_admin() THEN
         RETURN jsonb_build_object('success', false, 'message', '관리자 권한이 필요합니다.');
@@ -1808,13 +1814,31 @@ BEGIN
         RETURN jsonb_build_object('success', false, 'message', '대상 사용자가 지정되지 않았습니다.');
     END IF;
 
+    v_is_super := EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = v_operator AND role_key = 'admin');
+
+    SELECT COALESCE(array_agg(role_key ORDER BY role_key), ARRAY[]::text[])
+      INTO v_before FROM public.user_roles WHERE user_id = p_user_id;
+
+    -- 운영진(admin 아님)은 특권 역할을 주거나 뺄 수 없고, 특권 역할을 가진 회원은 건드릴 수 없다
+    IF NOT v_is_super AND (v_before && v_privileged OR v_after && v_privileged) THEN
+        INSERT INTO public.logs (user_id, action_type, details)
+        VALUES (v_operator, 'SECURITY_ALERT', jsonb_build_object(
+            'error', 'Non-admin privileged role change attempt',
+            'target_user_id', p_user_id, 'before', v_before, 'requested', v_after));
+        RETURN jsonb_build_object('success', false, 'message', '관리자·운영진·키오스크 역할은 관리자(admin)만 바꿀 수 있습니다.');
+    END IF;
+
     DELETE FROM public.user_roles WHERE user_id = p_user_id;
 
-    IF p_role_keys IS NOT NULL AND array_length(p_role_keys, 1) > 0 THEN
+    IF array_length(v_after, 1) > 0 THEN
         INSERT INTO public.user_roles (user_id, role_key)
-        SELECT p_user_id, unnest(p_role_keys);
+        SELECT p_user_id, unnest(v_after);
         -- 존재하지 않는 role_key는 FK 제약으로 전체 롤백됨 (기존 역할 보존)
     END IF;
+
+    INSERT INTO public.logs (user_id, action_type, details)
+    VALUES (v_operator, 'ROLE_CHANGE', jsonb_build_object(
+        'target_user_id', p_user_id, 'before', v_before, 'after', v_after));
 
     RETURN jsonb_build_object('success', true, 'message', '역할이 수정되었습니다.');
 EXCEPTION WHEN foreign_key_violation THEN
@@ -7324,7 +7348,7 @@ DECLARE v_penalty INTEGER;
 BEGIN
     IF auth.uid() != p_user_id THEN RETURN jsonb_build_object('success', false, 'message', '권한이 없습니다.'); END IF;
     IF EXISTS (SELECT 1 FROM public.rentals WHERE user_id = p_user_id AND returned_at IS NULL) THEN RETURN jsonb_build_object('success', false, 'message', '반납하지 않은 게임이 있습니다.'); END IF;
-    
+
     SELECT penalty INTO v_penalty FROM public.profiles WHERE id = p_user_id;
     IF v_penalty > 0 THEN RETURN jsonb_build_object('success', false, 'message', '미정산 패널티가 있습니다.'); END IF;
     DELETE FROM public.point_transactions WHERE user_id = p_user_id;
@@ -7332,6 +7356,9 @@ BEGIN
     UPDATE public.reviews SET user_id = NULL, author_name = '탈퇴 회원' WHERE user_id = p_user_id;
     UPDATE public.rentals SET user_id = NULL, renter_name = '탈퇴 회원' WHERE user_id = p_user_id;
     DELETE FROM public.profiles WHERE id = p_user_id;
+    -- 계정 자체는 남기되 로그인·토큰 갱신을 막는다
+    UPDATE auth.users SET banned_until = '9999-12-31'::timestamptz WHERE id = p_user_id;
+    DELETE FROM auth.sessions WHERE user_id = p_user_id;
     RETURN jsonb_build_object('success', true);
 END;
 $function$
