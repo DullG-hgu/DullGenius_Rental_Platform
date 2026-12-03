@@ -1,12 +1,12 @@
 -- ================================================================
 -- FUNCTIONS — public schema 현재 배포 상태
 -- 프로젝트: hptvqangstiaatdtusrg
--- 생성 시각: 2026. 11. 30. AM 2:08:51
+-- 생성 시각: 2026. 12. 3. PM 6:32:34
 -- 생성 스크립트: scripts/pull_schema.js
 -- (자동 생성 파일 — 직접 수정하지 마세요)
 -- ================================================================
 
--- 총 171개 함수
+-- 총 170개 함수
 
 -- ----------------------------------------------------------------
 -- 함수: _active_rentals_json
@@ -6941,51 +6941,6 @@ END;
 $function$
 
 -- ----------------------------------------------------------------
--- 함수: reset_own_password
--- ----------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.reset_own_password(p_student_id text, p_name text, p_phone text, p_new_password text)
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'auth', 'extensions'
-AS $function$
-DECLARE
-    v_user_id UUID;
-    v_target_email TEXT;
-BEGIN
-    -- 1. 프로필 정보 대조 (학번, 이름, 전화번호 일치 여부 확인)
-    SELECT id INTO v_user_id
-    FROM public.profiles
-    WHERE student_id = p_student_id 
-      AND name = p_name 
-      AND REPLACE(phone, '-', '') = REPLACE(p_phone, '-', '');
-    IF v_user_id IS NULL THEN
-        RETURN jsonb_build_object('success', false, 'message', '입력하신 정보와 일치하는 회원을 찾을 수 없습니다.');
-    END IF;
-    -- 2. 해당 유저의 이메일 확인
-    SELECT email INTO v_target_email FROM auth.users WHERE id = v_user_id;
-    -- 3. 비밀번호 업데이트 (bcrypt 해시 생성을 위해 crypt 함수 사용)
-    UPDATE auth.users
-    SET encrypted_password = crypt(p_new_password, gen_salt('bf')),
-        updated_at = now()
-    WHERE id = v_user_id;
-    -- 4. 로그 기록
-    INSERT INTO public.logs (game_id, user_id, action_type, details)
-    VALUES (
-        NULL, 
-        v_user_id, 
-        'SELF_RESET_PW', 
-        jsonb_build_object(
-            'description', '사용자가 정보를 대조하여 비밀번호를 직접 재설정함'
-        )
-    );
-    RETURN jsonb_build_object('success', true, 'message', '비밀번호가 성공적으로 변경되었습니다.');
-EXCEPTION WHEN OTHERS THEN
-    RETURN jsonb_build_object('success', false, 'message', '오류 발생: ' || SQLERRM);
-END;
-$function$
-
--- ----------------------------------------------------------------
 -- 함수: reset_semester_payments
 -- ----------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.reset_semester_payments()
@@ -7023,47 +6978,64 @@ CREATE OR REPLACE FUNCTION public.reset_user_password(target_user_id uuid)
  SET search_path TO 'public', 'auth', 'extensions'
 AS $function$
 DECLARE
-    v_operator_role text;
+    v_operator_id UUID := auth.uid();
     v_target_email text;
-    v_operator_id UUID;
+    -- 헷갈리는 글자(0/O, 1/l/I) 제외
+    v_alphabet constant text := 'abcdefghjkmnpqrstuvwxyz23456789';
+    v_bytes bytea;
+    v_temp text := '';
+    i int;
 BEGIN
-    v_operator_id := auth.uid();
-    -- 1. 권한 체크: 실행자가 관리자(admin)인지 확인
-    IF NOT EXISTS (
-        SELECT 1 FROM public.user_roles 
+    -- 1. 권한: admin 만 (executive 제외)
+    IF v_operator_id IS NULL OR NOT EXISTS (
+        SELECT 1 FROM public.user_roles
         WHERE user_id = v_operator_id AND role_key = 'admin'
     ) THEN
-        -- 보안 감사 로그: 권한 없는 시도 기록
         INSERT INTO public.logs (game_id, user_id, action_type, details)
-        VALUES (NULL, v_operator_id, 'SECURITY_ALERT', jsonb_build_object('error', 'Unauthorized password reset attempt'));
-        
+        VALUES (NULL, v_operator_id, 'SECURITY_ALERT', jsonb_build_object('error', 'Unauthorized password reset attempt', 'target_user_id', target_user_id));
         RETURN jsonb_build_object('success', false, 'message', '접근 권한이 없습니다.');
     END IF;
-    -- 2. 대상 유저 존재 확인
+
+    -- 2. 대상 확인
     SELECT email INTO v_target_email FROM auth.users WHERE id = target_user_id;
     IF v_target_email IS NULL THEN
         RETURN jsonb_build_object('success', false, 'message', '존재하지 않는 사용자입니다.');
     END IF;
-    -- 3. 비밀번호 강제 업데이트 (12345678의 bcrypt 해시)
+
+    -- 3. 무작위 임시 비밀번호 10자
+    v_bytes := extensions.gen_random_bytes(10);
+    FOR i IN 0..9 LOOP
+        v_temp := v_temp || substr(v_alphabet, (get_byte(v_bytes, i) % length(v_alphabet)) + 1, 1);
+    END LOOP;
+
     UPDATE auth.users
-    SET encrypted_password = crypt('12345678', gen_salt('bf')),
+    SET encrypted_password = extensions.crypt(v_temp, extensions.gen_salt('bf')),
         updated_at = now()
     WHERE id = target_user_id;
-    -- 4. 로그 기록
+
+    -- 4. 기존 세션 종료 (refresh_tokens 는 session_id FK 로 함께 지워진다)
+    DELETE FROM auth.sessions WHERE user_id = target_user_id;
+
+    -- 5. 로그 (임시 비밀번호는 기록하지 않음)
     INSERT INTO public.logs (game_id, user_id, action_type, details)
     VALUES (
-        NULL, 
-        v_operator_id, 
-        'ADMIN_RESET_PW', 
+        NULL,
+        v_operator_id,
+        'ADMIN_RESET_PW',
         jsonb_build_object(
-            'target_user_id', target_user_id, 
-            'target_email', v_target_email,
-            'description', '비밀번호를 12345678로 초기화함'
+            'target_user_id', target_user_id,
+            'description', '임시 비밀번호로 초기화하고 기존 세션을 종료함'
         )
     );
-    RETURN jsonb_build_object('success', true, 'message', '비밀번호가 12345678로 초기화되었습니다.');
+
+    RETURN jsonb_build_object(
+        'success', true,
+        'temp_password', v_temp,
+        'message', '임시 비밀번호로 초기화되었습니다.'
+    );
 EXCEPTION WHEN OTHERS THEN
-    RETURN jsonb_build_object('success', false, 'message', '오류 발생: ' || SQLERRM);
+    RAISE WARNING 'reset_user_password failed: %', SQLERRM;
+    RETURN jsonb_build_object('success', false, 'message', '비밀번호 초기화 중 오류가 발생했습니다.');
 END;
 $function$
 

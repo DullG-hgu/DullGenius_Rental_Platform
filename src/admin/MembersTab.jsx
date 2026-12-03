@@ -115,6 +115,8 @@ function MembersTab({ users, onUsersReload }) {
         onConfirm: null,
         type: 'info'
     });
+    // 비밀번호 초기화 결과 — 임시 비밀번호는 이 모달에서만 한 번 보여주고 닫으면 버린다
+    const [resetResult, setResetResult] = useState(null); // { name, tempPassword }
 
     const showConfirmModal = (title, message, onConfirm, type = 'info') => {
         setConfirmModal({ isOpen: true, title, message, onConfirm, type });
@@ -269,11 +271,11 @@ function MembersTab({ users, onUsersReload }) {
     const handleResetPassword = (member) => {
         showConfirmModal(
             '비밀번호 초기화',
-            `${member.name}님의 비밀번호를 '12345678'로 초기화하시겠습니까?\n(이 작업은 되돌릴 수 없습니다.)`,
+            `${member.name}님의 비밀번호를 임시 비밀번호로 초기화하시겠습니까?\n지금 로그인된 기기에서도 로그아웃됩니다. (되돌릴 수 없습니다)`,
             async () => {
                 try {
-                    await resetUserPassword(member.id);
-                    showToast(`✅ ${member.name}님의 비밀번호가 '12345678'로 초기화되었습니다.`, { type: 'success' });
+                    const result = await resetUserPassword(member.id);
+                    setResetResult({ name: member.name, tempPassword: result.temp_password });
                 } catch (e) {
                     console.error('[MembersTab] 비밀번호 초기화 실패:', e);
                     showToast('비밀번호 초기화 실패: ' + e.message, { type: 'error' });
@@ -281,6 +283,16 @@ function MembersTab({ users, onUsersReload }) {
             },
             'warning'
         );
+    };
+
+    const copyTempPassword = async () => {
+        if (!resetResult) return;
+        try {
+            await navigator.clipboard.writeText(resetResult.tempPassword);
+            showToast('임시 비밀번호를 복사했습니다.', { type: 'success' });
+        } catch {
+            showToast('복사하지 못했습니다. 화면의 값을 직접 전달해주세요.', { type: 'warning' });
+        }
     };
 
     // [Fix] 누락된 역할 편집 핸들러 함수들 추가
@@ -540,7 +552,7 @@ function MembersTab({ users, onUsersReload }) {
                                                         onClick={() => handleResetPassword(member)}
                                                         aria-label={`${member.name}님 비밀번호 재설정`}
                                                         style={styles.resetBtn}
-                                                        title="비밀번호를 12345678로 재설정"
+                                                        title="임시 비밀번호로 초기화"
                                                     >
                                                         🔑 재설정
                                                     </button>
@@ -560,7 +572,7 @@ function MembersTab({ users, onUsersReload }) {
                 <p><strong>💡 사용 안내:</strong></p>
                 <ul style={{ margin: '10px 0', paddingLeft: '20px', lineHeight: '1.6' }}>
                     <li>회비 버튼을 클릭하여 납부 상태를 변경할 수 있습니다.</li>
-                    <li>비밀번호 재설정 시 사용자 비밀번호가 즉시 12345678로 초기화됩니다.</li>
+                    <li>비밀번호 초기화 시 무작위 임시 비밀번호가 한 번만 표시됩니다. 본인에게 전달하고 마이페이지에서 바꾸도록 안내해주세요.</li>
                 </ul>
             </div>
 
@@ -572,6 +584,25 @@ function MembersTab({ users, onUsersReload }) {
                 title={confirmModal.title}
                 message={confirmModal.message}
                 type={confirmModal.type}
+            />
+
+            {/* 비밀번호 초기화 결과 모달 */}
+            <ConfirmModal
+                isOpen={!!resetResult}
+                onClose={() => setResetResult(null)}
+                onConfirm={copyTempPassword}
+                title="비밀번호 초기화 완료"
+                message={resetResult ? `${resetResult.name}님의 임시 비밀번호입니다. 이 창을 닫으면 다시 볼 수 없습니다.` : ''}
+                confirmText="복사하고 닫기"
+                cancelText="닫기"
+                subContent={resetResult && (
+                    <div>
+                        <div style={styles.tempPassword}>{resetResult.tempPassword}</div>
+                        <p style={{ margin: '10px 0 0', fontSize: '0.9em', color: 'var(--admin-text-sub)', lineHeight: 1.6 }}>
+                            본인에게만 전달하고, 로그인한 뒤 <strong>마이페이지 → 비밀번호 변경</strong>에서 바로 바꾸도록 안내해주세요.
+                        </p>
+                    </div>
+                )}
             />
 
             {/* 역할 편집 모달 */}
@@ -908,6 +939,19 @@ const styles = {
     roleCheckbox: {
         marginRight: '12px',
         transform: 'scale(1.2)'
+    },
+    tempPassword: {
+        fontFamily: 'ui-monospace, Menlo, Consolas, monospace',
+        fontSize: '1.5em',
+        letterSpacing: '0.12em',
+        textAlign: 'center',
+        padding: '12px',
+        borderRadius: '8px',
+        border: '1px solid var(--admin-border)',
+        background: 'var(--admin-bg)',
+        color: 'var(--admin-text-main)',
+        userSelect: 'all',
+        wordBreak: 'break-all'
     },
     modalActions: {
         display: 'flex',

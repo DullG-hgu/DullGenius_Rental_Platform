@@ -112,23 +112,10 @@ export const getUserRoles = async (userId) => {
     return data || [];
 };
 
-// [Admin] 비밀번호 강제 초기화 (12345678)
+// [Admin] 비밀번호 초기화 — 서버가 만든 임시 비밀번호를 한 번만 돌려받는다 ({ temp_password }).
+// 대상 회원의 기존 로그인 세션도 끊긴다.
 export const resetUserPassword = async (userId) => {
     const { data, error } = await supabase.rpc('reset_user_password', { target_user_id: userId });
-    if (error) throw error;
-    if (!data.success) throw new Error(data.message);
-    return data;
-};
-
-// [Legacy] 이전 비밀번호 재설정 함수 (호환성)
-export const resetOwnPassword = async (studentId, name, phone, newPassword) => {
-    const { data, error } = await supabase.rpc('reset_own_password', {
-        p_student_id: studentId,
-        p_name: name,
-        p_phone: phone,
-        p_new_password: newPassword
-    });
-
     if (error) throw error;
     if (!data.success) throw new Error(data.message);
     return data;

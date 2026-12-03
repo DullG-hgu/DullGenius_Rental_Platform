@@ -45,7 +45,7 @@ const MyPage = () => {
   const previousUserIdRef = useRef(null);
 
   // [PW] 비밀번호 변경 상태
-  const [pwForm, setPwForm] = useState({ newPw: '', confirmPw: '' });
+  const [pwForm, setPwForm] = useState({ currentPw: '', newPw: '', confirmPw: '' });
   const [pwLoading, setPwLoading] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
 
@@ -150,20 +150,23 @@ const MyPage = () => {
   // [PW] 비밀번호 변경 처리
   const handleChangePassword = async (e) => {
     e.preventDefault();
-    const { newPw, confirmPw } = pwForm;
-    if (!newPw || !confirmPw) return showToast("비밀번호를 모두 입력해주세요.", { type: "warning" });
+    const { currentPw, newPw, confirmPw } = pwForm;
+    if (!currentPw || !newPw || !confirmPw) return showToast("비밀번호를 모두 입력해주세요.", { type: "warning" });
     if (newPw !== confirmPw) return showToast("비밀번호가 일치하지 않습니다.", { type: "warning" });
     if (newPw.length < 6) return showToast("비밀번호는 최소 6자리 이상이어야 합니다.", { type: "warning" });
 
     setPwLoading(true);
     try {
-      const { error } = await supabase.auth.updateUser({ password: newPw });
+      // 현재 비밀번호 확인은 서버(Auth 설정 require_current_password)가 한다.
+      // 로그인된 기기를 잠깐 손에 넣은 사람이 비밀번호를 바꿔 계정을 가져가지 못하게.
+      const { error } = await supabase.auth.updateUser({ password: newPw, current_password: currentPw });
       if (error) throw error;
       showToast("비밀번호가 변경되었습니다.", { type: "success" });
-      setPwForm({ newPw: '', confirmPw: '' });
+      setPwForm({ currentPw: '', newPw: '', confirmPw: '' });
       setPwOpen(false);
     } catch (err) {
-      showToast(getAuthErrorMessage(err), { type: "error" });
+      const wrongCurrent = ['current_password_mismatch', 'current_password_required', 'invalid_credentials'].includes(err?.code);
+      showToast(wrongCurrent ? "현재 비밀번호가 올바르지 않습니다." : getAuthErrorMessage(err), { type: "error" });
     } finally {
       setPwLoading(false);
     }
@@ -302,7 +305,18 @@ const MyPage = () => {
             <form onSubmit={handleChangePassword} style={{ display: "flex", flexDirection: "column", gap: "10px", marginTop: "12px" }}>
               <input
                 type="password"
+                placeholder="현재 비밀번호"
+                autoComplete="current-password"
+                aria-label="현재 비밀번호"
+                value={pwForm.currentPw}
+                onChange={e => setPwForm(p => ({ ...p, currentPw: e.target.value }))}
+                style={styles.pwInput}
+              />
+              <input
+                type="password"
                 placeholder="새 비밀번호 (최소 6자리)"
+                autoComplete="new-password"
+                aria-label="새 비밀번호"
                 value={pwForm.newPw}
                 onChange={e => setPwForm(p => ({ ...p, newPw: e.target.value }))}
                 style={styles.pwInput}
@@ -310,6 +324,8 @@ const MyPage = () => {
               <input
                 type="password"
                 placeholder="새 비밀번호 확인"
+                autoComplete="new-password"
+                aria-label="새 비밀번호 확인"
                 value={pwForm.confirmPw}
                 onChange={e => setPwForm(p => ({ ...p, confirmPw: e.target.value }))}
                 style={styles.pwInput}

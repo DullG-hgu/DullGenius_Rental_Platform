@@ -198,14 +198,6 @@ export const AuthProvider = ({ children }) => {
     };
     const hasRole = (roleKey) => roles.includes(roleKey);
 
-    // 비밀번호 변경 (사용자 본인)
-    const changePassword = async (newPassword) => {
-        const { error } = await supabase.auth.updateUser({
-            password: newPassword
-        });
-        if (error) throw error;
-    };
-
     // [NEW] 프로필 수동 갱신 (마이페이지 등에서 사용)
     const refreshProfile = async () => {
         if (user) await fetchProfileAndRoles(user.id);
@@ -219,7 +211,6 @@ export const AuthProvider = ({ children }) => {
         signup,
         logout,
         hasRole,
-        changePassword,
         loading,
         refreshProfile // [NEW]
     };

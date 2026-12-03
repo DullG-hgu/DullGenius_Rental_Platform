@@ -1,7 +1,7 @@
 -- ================================================================
 -- GRANTS — anon / authenticated 실효 권한 (RLS 이전 단계)
 -- 프로젝트: hptvqangstiaatdtusrg
--- 생성 시각: 2026. 11. 30. AM 2:09:10
+-- 생성 시각: 2026. 12. 3. PM 6:32:51
 -- 생성 스크립트: scripts/pull_schema.js
 -- (자동 생성 파일 — 직접 수정하지 마세요)
 -- ================================================================
@@ -12,7 +12,7 @@
 --   테이블 GRANT 는 RLS 정책과 AND 로 작동한다. anon 에게는 쓰기 GRANT 가 없어야 한다.
 
 -- ----------------------------------------------------------------
--- 함수 EXECUTE  (171개)
+-- 함수 EXECUTE  (170개)
 -- ----------------------------------------------------------------
 -- anon  auth  security  function
 --  -     -    INVOKER   _active_rentals_json(p_game_id integer, p_uid uuid, p_admin boolean)
@@ -174,7 +174,6 @@
 --  -     -    DEFINER   rent_game(p_game_id integer, p_user_id uuid, p_renter_name text)
 --  Y     Y    INVOKER   rental_due_date(p_from timestamp with time zone)
 --  Y     Y    DEFINER   report_game_info(p_game_id integer, p_field text, p_note text, p_shown_value text, p_source text, p_anon_id uuid)
---  -     -    DEFINER   reset_own_password(p_student_id text, p_name text, p_phone text, p_new_password text)
 --  -     Y    DEFINER   reset_semester_payments()
 --  -     Y    DEFINER   reset_user_password(target_user_id uuid)
 --  -     -    DEFINER   resolve_membership_tier(p_user_id uuid)
